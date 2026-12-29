@@ -17,6 +17,8 @@ Built for **L&T TECHgium**: serviceability evaluation from design data.
 - **Design comparison:** shows what improved between two versions
 - **Auto-fix:** tries moving blocking parts and saves the better design as a new STEP file
 - **Part identification:** uses your parts list, part names and shapes. Unclear parts are shown to you, not guessed
+- **Remembers corrections:** a part you have identified once is recognised by its shape in later files. This list stays on your computer
+- **PDF report:** scores, reasons and removal order, ready to print
 - **Real repair times:** uses your service records instead of the estimate when a part has at least three
 - **Large products:** a 3D printer with 1,414 parts takes about 2 minutes the first time and 20 to 40 seconds after that
 
@@ -58,6 +60,8 @@ py -3.13 -m venv .venv
 1. Open http://127.0.0.1:5000.
 2. Choose a STEP file and, if you have one, its parts list. To try it out, use `appliance_revA.step` and `bom_revA.csv` from `assemblies/output/`.
 3. Check any unclear parts, then read the score.
+
+The [user guide](docs/HOW_TO_USE.md) explains the file formats, every button, and what to do when something goes wrong.
 
 **Compare two versions**
 
@@ -109,9 +113,10 @@ The test appliance has 38 parts. In version A the battery sits under the circuit
 | `core/` | The analysis code |
 | `templates/` | Web page layouts |
 | `rules/` | Scoring rules and file limits |
-| `assemblies/` | The test appliance and the script that creates it |
+| `assemblies/` | The test appliance and the scripts that create it. [`print/`](assemblies/print/README.md) has a version for 3D printing |
 | `validation/` | Blank forms for experts, timings and blocking parts |
 | `validation_demo/` | Made-up numbers that show the report format. Not results |
+| `docs/` | [How to use it](docs/HOW_TO_USE.md) and [how it works](docs/HOW_IT_WORKS.md) |
 | `tests/` | Automated tests |
 
 ## Tests
@@ -126,11 +131,11 @@ Two tests need downloaded sample models that are not included here, so they are 
 
 - **Not validated yet.** Weights and repair times are engineering estimates, not checked against real repairs.
 - Only STEP assemblies with 3 to 4,000 separate parts are supported. The largest one tested has 1,414.
-- Parts are removed in straight lines, without tilting or twisting. Interlocked mechanisms such as geared robot legs often cannot be analysed.
+- Parts are removed in straight lines. If that fails, the tool tries shifting and tilting, or lifting out a whole module. Mechanisms drawn with parts sealed inside one solid housing still cannot be analysed.
 - There is no product score when fewer than half of the components could be analysed.
 - Shape alone identifies standard parts such as screws, bearings, motors, fans and circuit boards. Plain blocks without a useful name need your input.
 - Cables must be named or marked as cables, otherwise they count as rigid parts.
-- A connector soldered to a board is scored as if it could be removed by itself.
+- A soldered connector counts as part of its board only when the board is drawn with its chips. Otherwise it is scored as if it could be removed by itself.
 - Details smaller than about 0.3 mm can be missed.
 
 ## License
@@ -141,3 +146,4 @@ Two tests need downloaded sample models that are not included here, so they are 
 
 - Athish N
 - Afnan Ahamed: auto-fix feature
+- Hariharan K

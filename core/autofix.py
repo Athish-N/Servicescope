@@ -18,7 +18,7 @@ from core.collide import inset
 from core.clearance import evaluate_clearance, part_data
 from core.contacts import build_contact_graph, graph_to_dict
 from core.units import load_for_bom
-from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, plan_all, stays_with
+from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, plan_all, soldered_to, stays_with
 from core.scoring import score_assembly
 
 MAX_TRIES = 60     # full re-analyses; the parts that block most components are tried first
@@ -34,7 +34,8 @@ def analyse(parts, rules, fixed):
     attached = {a: h for a, h in attached.items() if h not in fixed}
     locking = find_locking(parts, G)
     carried = {}
-    matrix = build_blocking_matrix(parts, base, set(attached), verbose=False, carried=carried)
+    matrix = build_blocking_matrix(parts, base, set(attached), verbose=False, carried=carried,
+                                   riders=soldered_to(attached, parts))
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
     plans = plan_all([p.name for p in parts if p.category == "component"], parts, matrix, base, attached, locking,
                      centers, carried, find_plugged(parts, G))

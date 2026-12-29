@@ -38,6 +38,7 @@ repair_time:                        # rule-based estimate, minutes
   part_lift_min: 0.4
   adhesive_peel_min: 0.5
   unclip_min: 0.3                  # one snapped-on lid
+  tilt_min: 0.3                    # one part that has to be shifted and tilted out
   unplug_min: 0.25                 # one cable connector
   min_service_records: 3           # real repair times replace the estimate from this many records on
   tool_change_min: 0.3              # per extra driver / bit that has to be swapped in

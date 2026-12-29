@@ -393,6 +393,13 @@ function showComp(name, s) {
     }
   });
   steps.forEach((st, i) => {
+    if (st.module) {                                   // the module stays in view, the rest is left behind
+      const inside = new Set(st.module);
+      if (i < s - 1) D.parts.forEach(p => { if (!inside.has(p.name) && !inside.has((D.attached || {})[p.name])) meshes[p.name].visible = false; });
+      else if (i === s - 1) st.module.forEach(g => { const d = DIRV[st.direction], far = Math.max(8, diag * 0.12);
+        moveBy(g, d[0]*far, d[1]*far, d[2]*far); meshes[g].material.color.set(0xffe14d); meshes[g].material.opacity = 1; });
+      return;
+    }
     const group = [st.part].concat(st.with || []);
     if (i < s - 1) group.forEach(g => meshes[g].visible = false);
     else if (i === s - 1) {
@@ -403,7 +410,9 @@ function showComp(name, s) {
   const cur = steps[s - 1];
   $('stepText').innerHTML = `<b>Step ${s} of ${n}:</b> remove <code>${esc(cur.part)}</code> ${esc(cur.direction)}` +
     (cur.with && cur.with.length ? ` <span class="mute">(takes ${esc(cur.with.join(', '))} with it)</span>` : '') +
+    (cur.module ? `<br>Lift out the whole module (${cur.module.length} parts) and open it on the bench` : '') +
     (cur.snap ? `<br>Unclip it from ${esc(cur.snap.join(', '))}` : '') +
+    (cur.tilt ? `<br>Shift it ${cur.tilt.shift} mm` + (cur.tilt.angle ? ` and tilt it ${cur.tilt.angle}&deg; about ${cur.tilt.axis}` : '') + ', then pull' : '') +
     (cur.unplug ? `<br>Unplug first: ${esc(cur.unplug.join(', '))}` : '');
   $('legend').innerHTML = `<div><span class="sw" style="background:#3fb950"></span>target: ${esc(name)}</div>
     <div><span class="sw" style="background:#f85149"></span>obstructing part (must come off)</div>

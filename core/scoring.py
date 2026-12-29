@@ -163,6 +163,9 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
             why += f"; {_n(len(buried), 'fastener')} buried under other parts"
         if units:
             why += f"; it comes out as one unit with {_names(units)}, to be separated afterwards"
+        modules = [s for s in steps if s.get("module")]
+        if modules:
+            why += f"; it sits in a module of {len(modules[0]['module'])} parts that is lifted out and opened on the bench"
         crit["access"] = {"score": sc, "why": why,
                           "formula": f"100 - {R['per_obstructing_part']} x {len(obstruct)} parts"}
 
@@ -213,6 +216,7 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
         t += R.get("tool_change_min", 0.0) * max(0, len(tools) - 1)
         t += R.get("unplug_min", 0.0) * len(cables)
         t += R.get("unclip_min", 0.0) * sum(bool(s.get("snap")) for s in steps)
+        t += R.get("tilt_min", 0.0) * sum(bool(s.get("tilt")) for s in steps)
         rule_min = t
         corrected = (time_fix or {}).get(name)
         records = (service or {}).get(name.upper())

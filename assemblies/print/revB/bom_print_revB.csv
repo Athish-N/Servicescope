@@ -1,0 +1,29 @@
+instance,bom_line,description,category,material,fastener_type,fastener_size,drive
+BASE,10,Base,structure,PLA,,,
+GASKET,20,Gasket,structure,TPU,,,
+COVER,30,Cover,structure,PLA,,,
+COVER_SCREW_1,40,Cover Screw 1,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_2,50,Cover Screw 2,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_3,60,Cover Screw 3,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_4,70,Cover Screw 4,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_5,80,Cover Screw 5,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_6,90,Cover Screw 6,fastener,Steel,screw,M3,Phillips
+BATTERY,100,Battery,component,Li-ion,,,
+BATTERY_BRACKET,110,Battery Bracket,structure,PLA,,,
+BRACKET_SCREW_1,120,Bracket Screw 1,fastener,Steel,screw,M3,Phillips
+BRACKET_SCREW_2,130,Bracket Screw 2,fastener,Steel,screw,M3,Phillips
+PCB,140,Pcb,component,FR4,,,
+PCB_SCREW_1,150,Pcb Screw 1,fastener,Steel,screw,M3,Phillips
+PCB_SCREW_2,160,Pcb Screw 2,fastener,Steel,screw,M3,Phillips
+PCB_SCREW_3,170,Pcb Screw 3,fastener,Steel,screw,M3,Phillips
+PCB_SCREW_4,180,Pcb Screw 4,fastener,Steel,screw,M3,Phillips
+FAN,190,Fan,component,Mixed,,,
+FAN_SCREW_1,200,Fan Screw 1,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_2,210,Fan Screw 2,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_3,220,Fan Screw 3,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_4,230,Fan Screw 4,fastener,Steel,screw,M3,Phillips
+USB_PORT,240,Usb Port,component,Mixed,,,
+SWITCH,250,Switch,component,Mixed,,,
+HARNESS,260,Harness,component,Copper,,,
+HARNESS_CLIP_1,270,Harness Clip 1,fastener,PLA,clip,,none
+HARNESS_CLIP_2,280,Harness Clip 2,fastener,PLA,clip,,none

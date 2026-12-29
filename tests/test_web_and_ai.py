@@ -15,6 +15,7 @@ from core import ai_classify
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "RUNS", tmp_path)
+    monkeypatch.setattr(web, "LEARNED", tmp_path / "learned_parts.json")     # never touch the real one
     return web.app.test_client()
 
 
@@ -153,3 +154,17 @@ def test_page_falls_back_to_rules_when_ai_fails(client, fake_api):
     job = upload(client, "assemblies/output/appliance_revA.step", ai="1")
     s = wait(client, job)
     assert s["state"] in ("review", "done")
+
+
+def test_corrections_are_remembered_and_the_report_is_a_pdf(client):
+    first = upload(client, "assemblies/output/appliance_revA.step")
+    wait(client, first)
+    client.post(f"/confirm/{first}", json={"types": {"HARNESS_CLIP_1": "clip", "HARNESS": "structure"}, "fixed": "BASE"})
+    assert wait(client, first)["state"] == "done"
+    pdf = client.get(f"/report/{first}")
+    assert pdf.status_code == 200 and pdf.data[:4] == b"%PDF" and len(pdf.data) > 5000
+    assert len(json.loads(web.LEARNED.read_text(encoding="utf-8"))) == 2
+    again = upload(client, "assemblies/output/appliance_revA.step")
+    wait(client, again)
+    line = next(l for l in client.get(f"/parts/{again}").get_json()["lines"] if "HARNESS" in l["parts"])
+    assert line["type"] == "structure" and "you said so" in line["reason"]

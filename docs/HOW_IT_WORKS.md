@@ -4,6 +4,8 @@ This example uses two files from the project, so anyone can repeat it: `applianc
 
 The product is a small appliance with 38 parts. We follow one part, the **battery**, in version A.
 
+To run the tool yourself, read [How to use ServiceScope](HOW_TO_USE.md).
+
 ## Step 1: Read and identify the parts
 The STEP file gives 38 parts with names, shapes and positions. The parts list says what each one is:
 
@@ -93,6 +95,36 @@ The PCB is moved sideways, so it no longer covers the bracket. The PCB and its 4
 Version B time: 2.0 + 8 x 0.5 + 3 x 0.4 + 1 x 0.5 = **7.7 minutes**.
 
 Version B points, in the same order as the table in step 6: 7.5 + 9.0 + 6.8 + 10.0 + 7.3 + 6.8 + 9.2 + 15.0 = **71.6**.
+
+## When a product is less simple
+
+The example has a complete parts list and every part comes straight out. Other products need more.
+
+**Identifying parts without a parts list.** The tool uses these in order:
+
+1. **Part names**, checked against the shape. A "stepper bracket" is a bracket, not a motor.
+2. **Shape and size.** Standard screws, nuts, bearings, motors and fans have known sizes. A flat plate carrying many tiny parts is a circuit board.
+3. **Your earlier answers.** A detailed shape you have confirmed before is recognised again. A plain box is only suggested, because a battery and a spacer can look the same.
+4. **You.** If the evidence is weak, the tool asks instead of guessing.
+
+**Removing parts that can't come straight out.** The tool tries these in order:
+
+1. **Straight out**, after removing whatever is in the way. Parts that lock each other in can come out together.
+2. **Unclipping**, when only a lip up to 1 mm wide holds a cover.
+3. **Shifting and tilting**, up to 12 mm and 45 degrees.
+
+If more than 12 parts only come off together, they are lifted out as one module. The part is then removed from that module on the bench.
+
+**Special parts**
+
+| Part | How it is treated |
+|---|---|
+| Cable | Never blocks another part, but must be unplugged |
+| Glued part, such as a label | Leaves with the part it is stuck to |
+| Chips, and connectors on a board drawn with its chips | Leave with the board, and can catch on the housing |
+| Nut or washer | Leaves with its screw |
+
+**When there is no score.** A component with no possible way out gets a reason instead of a score. If fewer than half of the components can be scored, the product gets no score.
 
 ## What this example does not prove
 The calculation is exact and repeatable, but the weights and minutes are engineering estimates. They still need checking with real repairs and expert ratings. All of them can be changed in `rules/rules.yaml`.

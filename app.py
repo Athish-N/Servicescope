@@ -20,12 +20,14 @@ import yaml
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory
 from werkzeug.utils import secure_filename
 
-from core import pipeline
+from core import memory, pipeline
 from core.dashboard import build_dashboard
+from core.pdf_report import build_pdf
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT / "runs"
 RUNS.mkdir(exist_ok=True)
+LEARNED = memory.STORE           # what the user said about earlier parts
 LIMITS = yaml.safe_load(pipeline.LIMITS.read_text(encoding="utf-8"))
 SERVICE, PARTNER = "service_records.csv", "compare_with.txt"
 KEEP_LOADED = 4                 # assemblies kept in memory so the part list can be edited again
@@ -153,7 +155,7 @@ def run():
     job = JOBS[job_id] = {"state": "running", "pct": 1, "message": "Starting", "name": step.name}
 
     def work(progress):
-        prep = job["prep"] = pipeline.prepare(step, folder, bom, use_ai, progress=progress)
+        prep = job["prep"] = pipeline.prepare(step, folder, bom, use_ai, progress=progress, learned=LEARNED)
         _forget_old()
         if prep.ai_error or any(r["review"] for r in prep.rows) or not any(
                 r["category"] == "component" for r in prep.rows):
@@ -218,7 +220,7 @@ def confirm(job_id):
     for name, t in (data.get("types") or {}).items():
         if t in TYPES and t != "unknown":
             edits[name] = dict(TYPES[t][1])
-    pipeline.apply_edits(job["prep"], edits, _folder(job_id))
+    pipeline.apply_edits(job["prep"], edits, _folder(job_id), LEARNED)
     fixed = data.get("fixed")
     _score(job_id, fixed if fixed in {p.name for p in job["prep"].parts} else None)
     return jsonify(ok=True)
@@ -227,6 +229,18 @@ def confirm(job_id):
 @app.get("/files/<job_id>/<path:name>")
 def files(job_id, name):
     return send_from_directory(_folder(job_id), name)
+
+
+@app.get("/report/<job_id>")
+def report(job_id):
+    """The result as a PDF to download."""
+    saved = _folder(job_id) / "summary.json"
+    s = json.loads(saved.read_text(encoding="utf-8")) if saved.is_file() else {}
+    if s.get("status") != "done" or not s.get("confidence"):
+        abort(404)
+    name = f"{Path(s['input']).stem}_report.pdf"
+    build_pdf(s, saved.with_name(name))
+    return send_from_directory(saved.parent, name, as_attachment=True)
 
 
 @app.get("/compare/<job_a>/<job_b>")

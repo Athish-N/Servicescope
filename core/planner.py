@@ -38,6 +38,7 @@ class Planner:
         plugged: {part: [cables that touch it]}. A cable bends out of the way: it never blocks,
         but it has to be unplugged before the part it is connected to comes off."""
         self.matrix, self.fixed = matrix, set(fixed)
+        self.opened = {}          # (members, base) -> planner for a module on the bench
         self.host, self.locking, self.centers = dict(attached), locking, centers
         self.carried = carried or matrix
         self.plugged = plugged or {}
@@ -141,6 +142,30 @@ class Planner:
         least, d, label, which = min(best, key=lambda x: x[0])
         return [(d, tuple(left[i] for i in np.flatnonzero(label[:-1] == g))) for g in which]
 
+    def _bench(self, members, base):
+        """Planner for a module that has been lifted out: only its own parts are in the way."""
+        key = (members, base)
+        if key not in self.opened:
+            m = set(members)
+            host = {a: h for a, h in self.host.items() if h in m}
+            inside = m | set(host)
+            cut = lambda table: {n: {d: [q for q in qs if q in inside] for d, qs in table[n].items()}
+                                 for n in members if n != base}
+            held = {n: [f for f in self.locking.get(n, []) if f in m] for n in members}
+            self.opened[key] = Planner(cut(self.matrix), {base} | {a for a, h in host.items() if h == base},
+                                       {a: h for a, h in host.items() if h != base}, held, self.centers,
+                                       cut(self.carried), {n: c for n, c in self.plugged.items() if n in m})
+        return self.opened[key]
+
+    def _open_module(self, target, members):
+        """Steps that free target inside a module, and the part of the module that is held meanwhile."""
+        rest = [m for m in members if m != target]
+        for base in sorted(rest, key=lambda m: (-len(self.locking.get(m, [])), m))[:3]:
+            plan = self._bench(members, base).plan(target)
+            if plan["ok"]:
+                return base, plan["steps"]
+        return None, None
+
     def plan(self, target):
         fail = lambda why: {"target": target, "ok": False, "steps": [], "error": why}
         if target in self.fixed:
@@ -149,7 +174,10 @@ class Planner:
             return fail(f"{target} has no removal data")
         if target not in self.choice:
             return fail(f"{target}: every direction is blocked by the fixed base")
-        if len(self.choice[target][3]) > MAX_UNIT:
+        inner, base = None, None
+        if len(self.choice[target][3]) > MAX_UNIT:         # lift the module out, then open it on the bench
+            base, inner = self._open_module(target, self.choice[target][3])
+        if len(self.choice[target][3]) > MAX_UNIT and not inner:
             mates = [m for m in self.choice[target][3] if m != target]
             return fail(f"{target} and {len(mates)} other parts hold each other in place ({', '.join(mates[:3])} ...). "
                         "If one of them is a cable, mark it as a cable in the part list")
@@ -168,6 +196,12 @@ class Planner:
                 todo += [(q, False) for q in reversed(list(dict.fromkeys(screws + cover))) if q not in done]
                 continue
             lead = target if target in members else max(members, key=lambda m: (len(self.locking.get(m, [])), m))
+            if inner and target in members:
+                steps.append({"part": base, "direction": d, "was_blocked_by": sorted(blk), "n": len(steps) + 1,
+                              "with": [], "module": sorted(members)})
+                steps += [{**s, "n": len(steps) + k} for k, s in enumerate(inner, 1)]
+                done |= set(members)
+                continue
             rest = sorted(set(members) - {lead})
             step = {"part": lead, "direction": d, "was_blocked_by": sorted(blk), "n": len(steps) + 1,
                     "with": [a for m in members for a in self.with_.get(m, [])] + rest}

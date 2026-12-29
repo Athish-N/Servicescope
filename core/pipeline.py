@@ -22,14 +22,14 @@ from pathlib import Path
 
 import yaml
 
-from core import ai_classify
+from core import ai_classify, memory
 from core.clearance import evaluate_clearance, part_data, print_report as print_clearance
-from core.classify import facts_of
+from core.classify import facts_of, settle_on_boards
 from core.contacts import build_contact_graph, contact_pairs, graph_to_dict
 from core.loader import clean_row, load_assembly
 from core.preflight import preflight, print_result
 from core.recognise import recognise
-from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, pick_base, plan_all, stays_with
+from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, pick_base, plan_all, soldered_to, stays_with
 from core.scoring import (_read_service, _score, _sha, print_report as print_score, rate_confidence,
                           score_assembly)
 from core.timemodel import apply_model
@@ -75,7 +75,9 @@ def _tick(timing, name, t0):
     return time.time()
 
 
-def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, progress=None, tol=0.1):
+def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, progress=None, tol=0.1,
+            learned=None):
+    """learned: file with the user's earlier answers (core/memory.py), or None to ignore them."""
     progress = progress or _noop
     step_path, out = Path(step_path), Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -141,6 +143,11 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
             if bom_path:
                 g = {**g, "review": "yes", "reason": "missing from your BOM; " + g["reason"]}
             rows.append(g)
+    if learned:
+        n = memory.apply(rows, memory.recall(parts, learned), step_path.name)
+        if n:
+            report["bom_notes"].append(f"{n} parts were recognised from your earlier corrections")
+    settle_on_boards(rows, touch)
     for p, r in zip(parts, rows):
         p.bom = r
     bom_file = f"{step_path.stem}_bom.csv"
@@ -152,8 +159,9 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
                     list(report["bom_notes"]), ai_error, timing, pairs)
 
 
-def apply_edits(prep, edits, out_dir):
-    """edits: {part name: {category, fastener_type, material, ...}} confirmed by the user."""
+def apply_edits(prep, edits, out_dir, learned=None):
+    """edits: {part name: {category, fastener_type, material, ...}} confirmed by the user.
+    learned: file in which to remember these answers for later uploads."""
     allowed = ("category", "fastener_type", "fastener_size", "drive", "material")
     for p, r in zip(prep.parts, prep.rows):
         e = edits.get(p.name)
@@ -171,6 +179,8 @@ def apply_edits(prep, edits, out_dir):
         r.update(review="", confidence="high")
         if changed:
             r.update(source="user", reason="set by the user")
+    if learned:
+        memory.learn([(p, r) for p, r in zip(prep.parts, prep.rows) if p.name in edits], prep.step_path.name, learned)
     ai_classify.write_rows(prep.rows, Path(out_dir) / prep.bom_file)
 
 
@@ -210,7 +220,7 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     attached = {a: h for a, h in attached.items() if h not in fixed_set}
     fits, carried, tilted = [], {}, {}
     matrix = build_blocking_matrix(parts, base_set, set(attached), verbose=False, tol=tol, notes=fits,
-                                   carried=carried, tilted=tilted)
+                                   carried=carried, tilted=tilted, riders=soldered_to(attached, parts))
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
     components = [p.name for p in parts if p.category == "component" and p.name not in base_set]
     plans = plan_all(components, parts, matrix, base_set, attached, find_locking(parts, G), centers, carried,
@@ -255,6 +265,12 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     if snapped:
         assumed.append(f"{_some(snapped)} can only come off by unclipping: a lip up to 1 mm wide holds it, "
                        "which is taken to be a snap fit")
+    benched = [c for c, pl in plans.items() if any(s.get("module") for s in pl["steps"])]
+    if benched:
+        assumed.append(f"{len(benched)} components sit in modules that are lifted out whole and opened on the bench")
+    tipped = sorted({s["part"] for pl in plans.values() for s in pl["steps"] if s.get("tilt")})
+    if tipped:
+        assumed.append(f"{_some(tipped)} cannot come out in a straight line; a way out was found by shifting and tilting")
     fit_notes = [n for n in fits if any(n.startswith(u + " and ") for u in used)]
     if len(fit_notes) > 3:                             # the full list is in the removal file
         fit_notes = [f"{len(fit_notes)} pairs of parts overlap by up to 0.5 mm in the CAD file; treated as tight fits"]
@@ -289,7 +305,8 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
                      "minutes": p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"],
                      "justification": p["justification"], "recommendations": p["recommendations"][:3],
                      "sequence": [{"part": s["part"], "direction": s["direction"],
-                                   **{k: s[k] for k in ("unplug", "snap") if s.get(k)}} for s in p["steps"]]}
+                                   **{k: s[k] for k in ("unplug", "snap", "tilt") if s.get(k)},
+                                   **({"module": len(s["module"])} if s.get("module") else {})} for s in p["steps"]]}
                     for n, p in rep["parts"].items()],
         clearance=clearance["summary"])
     summary["files"].update(viewer=f"{base}_viewer.html", score=f"{base}_score.json",
@@ -300,7 +317,7 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
 
 
 def run_pipeline(step_path, out_dir, bom_path=None, fixed=None, ai_response=None, use_ai=False,
-                 service_path=None, progress=None, tol=0.1):
+                 service_path=None, progress=None, tol=0.1, learned=None):
     """Both stages without a review in between (used by the command line)."""
     limits = yaml.safe_load(LIMITS.read_text(encoding="utf-8"))
     ext = Path(step_path).suffix
@@ -311,7 +328,7 @@ def run_pipeline(step_path, out_dir, bom_path=None, fixed=None, ai_response=None
                    "preflight": preflight([], "", limits, ext)}
         _save(out, summary)
         return summary
-    prep = prepare(step_path, out_dir, bom_path, use_ai, ai_response, progress, tol)
+    prep = prepare(step_path, out_dir, bom_path, use_ai, ai_response, progress, tol, learned)
     return analyse(prep, out_dir, fixed, service_path, progress=progress, tol=tol)
 
 
@@ -376,12 +393,12 @@ if __name__ == "__main__":
 
     if args.cmd == "analyze":
         s = run_pipeline(args.step, args.out, args.bom, args.fixed, args.ai_response, args.ai,
-                         service_path=args.service, progress=show)
+                         service_path=args.service, progress=show, learned=memory.STORE)
         print_summary(s)
     else:
         out = Path(args.out)
-        ra = run_pipeline(args.step_a, out / "A", args.bom_a, args.fixed, progress=show)
-        rb = run_pipeline(args.step_b, out / "B", args.bom_b, args.fixed, progress=show)
+        ra = run_pipeline(args.step_a, out / "A", args.bom_a, args.fixed, progress=show, learned=memory.STORE)
+        rb = run_pipeline(args.step_b, out / "B", args.bom_b, args.fixed, progress=show, learned=memory.STORE)
         for tag, r in (("A", ra), ("B", rb)):
             print(f"\n===== Revision {tag} =====")
             print_summary(r)

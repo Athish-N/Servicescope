@@ -28,7 +28,7 @@ NAME_RULES = [
     (r"\b(labels?|stickers?|tape|foam|adhesive|glue|foot|feet|overlay|logo|magnets?|aufkleber|gaskets?|seals?)\b", "other", "adhesive", ""),
     (r"\bthermal pads?\b|\bpads?\b", "other", "adhesive", ""),
     (r"\b(heat ?set|heat ?stakes?|threaded inserts?|inserts?|pem)\b", "other", "pressed", ""),
-    (r"\b(screws?|bolts?|[sbf]hcs|grub|schrauben?|vis|tornillos?)\b|\bm\d(\.\d)?x\d|螺丝|螺钉"
+    (r"\b(screws?|bolts?|[sbf]hcs|grub|schrauben?|vis|tornillos?)\b|螺丝|螺钉"
      r"|\b(din|iso|en) ?(84|85|912|933|931|965|966|7380|7984|7985|7991|4014|4017|4762|7045|7046|7047|10642|14580|14583)\b",
      "fastener", "screw", ""),
     (r"\b(clips?|snaps?|latch|hooks?|cable ties?|zip ?ties?|circlips?|retaining rings?|e clips?)\b", "fastener", "clip", ""),
@@ -60,6 +60,8 @@ NAME_RULES = [
 DESIGNATOR = re.compile(r":(c|r|l|d|q|u|ic|fb|led|sw|osc|y|x|j|tp|conn|rn)\d+$", re.I)
 PACKAGE = re.compile(r"\b(0201|0402|0603|0805|1206|sot\s?\d+|sod\s?\d+|qfn\s?\d+|qfp\s?\d+|"
                      r"soic\s?\d+|tssop\s?\d+|bga\s?\d*|respack)\b", re.I)
+
+CHIP_SIZE = re.compile(r"\b(0201|0402|0603|0805|1206)\b")
 
 DRIVE_WORDS = [(r"torx|star|14580|14583", "Torx"), (r"allen|hex|socket|[sbf]hcs|\b(912|7380|7984|7991|4762|10642|933|4017)\b", "Hex"),
                (r"phillips|\bph\d|cross|\b(965|7985|7045|7046|7047)\b", "Phillips"), (r"slot", "slotted")]
@@ -104,6 +106,7 @@ def name_rule(name):
     The keyword nearest the END wins ("battery bracket" is a bracket)."""
     raw = re.sub(r"([a-z])([A-Z][a-z])", r"\1 \2", name)          # MotorMount -> Motor Mount
     low = " ".join(re.sub(r"[^\w.]+|_|(?<!\d)\.|\.(?!\d)", " ", raw.lower()).split())
+    full = low
     low = re.sub(r"\b(v ?\d+|\d+|asm|assembly|step|stp|rev ?\w)$", "", low).strip()   # versions and counters
     low = re.sub(r"(?<=\w) for .*", "", low)                      # "cover for pcb" is a cover
     best = None
@@ -111,7 +114,10 @@ def name_rule(name):
         hits = list(re.finditer(pat, low))
         if hits and (best is None or hits[-1].end() > best[0]):
             best = (hits[-1].end(), cat, ftype, mat, hits[-1].group(0))
-    if DESIGNATOR.search(name.strip()) or PACKAGE.search(low):
+    size = re.search(r"\bm\d(\.\d)?x\d+", low)
+    if size and best is None:                          # "M3x8" and nothing else: a screw
+        best = (size.end(), "fastener", "screw", "", size.group(0))
+    if DESIGNATOR.search(name.strip()) or PACKAGE.search(full):
         return {"category": "other", "fastener_type": "soldered", "material": "", "word": "circuit-board part"}
     return dict(zip(("category", "fastener_type", "material", "word"), best[1:])) if best else None
 
@@ -123,8 +129,11 @@ def classify_part(name, feat, seen=None):
            "material": "", "confidence": "low", "label": "", "reason": "neither the name nor the shape says what it is"}
     low = re.sub(r"[_\-]+", " ", name.lower())
     rule = name_rule(name)
-    if rule and rule["word"] == "circuit-board part" and not (DESIGNATOR.search(name.strip()) or feat["longest"] < 40):
-        rule = None
+    if rule and rule["word"] == "circuit-board part" and not (
+            DESIGNATOR.search(name.strip()) or feat["longest"] < (8 if CHIP_SIZE.search(low) else 40)):
+        rule = None                                    # "1206" can also be an article number
+    if rule and rule["word"] in ("pin", "pins") and feat["thinnest"] < 0.8 and not feat["round_section"]:
+        rule = {"category": "other", "fastener_type": "soldered", "material": "", "word": "pin, flat like a contact"}
     if rule:
         out.update({k: rule[k] for k in ("category", "fastener_type", "material")}, confidence="high",
                    reason=f"name contains '{rule['word']}'")
@@ -180,6 +189,29 @@ def classify_assembly(parts, neighbours=None):
         rows.append({"instance": p.name, "bom_line": lines[stem],
                      "description": stem.replace("_", " ").title(), **c})
     return rows, housing
+
+
+CONNECTOR = re.compile(r"\b(pin headers?|headers?|usb|hdmi|ethernet|rj ?45|connectors?|conn|sockets?|jack|ports?|plug|slot|jst\w*|"
+                       r"headphone|terminal|switch|button|leds?)\b")
+
+
+def settle_on_boards(rows, neighbours):
+    """On a board that is drawn with its chips, the connectors are soldered as well: they leave with
+    the board instead of being scored as parts of their own. Rows from a BOM are left alone."""
+    row = {r["instance"]: r for r in rows}
+    soldered = lambda n: row[n]["category"] == "other" and row[n].get("fastener_type") == "soldered"
+    board_word = lambda r: r.get("material") == "FR4" or r.get("ai_label") == "Circuit board"
+    boards = {n for n, r in row.items() if r["category"] == "component" and board_word(r)
+              and sum(soldered(q) for q in neighbours.get(n, [])) >= 4}
+    for n, r in row.items():
+        if r["category"] not in ("component", "unknown") or r.get("source") in ("bom", "user", "memory", "assembly") or n in boards:
+            continue
+        on = [q for q in neighbours.get(n, []) if q in boards]
+        low = re.sub(r"[_\W]+", " ", n.lower())
+        kind = CONNECTOR.search(low + " " + (r.get("ai_label") or "").lower())
+        if kind and len(on) == 1 and not any(row[q]["category"] == "fastener" for q in neighbours.get(n, [])):
+            r.update(category="other", fastener_type="soldered", fastener_size="", drive="", material="",
+                     confidence="medium", review="", reason=f"connector on {on[0]}: soldered, leaves with the board")
 
 
 def facts_of(parts):

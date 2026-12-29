@@ -215,9 +215,13 @@ def evaluate_clearance(parts, removal, rules, points=None):
     # blockers of every fastener (effective blockers, identical in every plan)
     blockers = {}
     for plan in removal["plans"].values():
+        away = []                                      # parts left behind when a module is on the bench
         for st in plan.get("steps", []):
+            if st.get("module"):
+                inside = set(st["module"])
+                away = [n for n in parts if n not in inside and attached.get(n) not in inside]
             if parts.get(st["part"], {}).get("category") == "fastener":
-                blockers.setdefault(st["part"], list(st.get("was_blocked_by", [])))
+                blockers.setdefault(st["part"], list(st.get("was_blocked_by", [])) + away)
 
     rows = []
     for name, blk in sorted(blockers.items()):

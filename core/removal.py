@@ -25,10 +25,12 @@ from core.sweep import Maps, _draw, box_pairs, pixel_size, touching
 from core.loader import load_assembly
 from core.contacts import build_contact_graph
 from core.planner import Planner, AXES
+from core.tilt import way_out
 
 DIR_NAME = {v: k for k, v in AXES.items()}
 MESH_TOL_MM = 0.1           # default tessellation tolerance (see loader.to_mesh)
-SNAP_LIP_MM, SNAP_TRAVEL_MM = 1.0, 3.0     # a housing lip no wider than this, passed within this travel, is a snap fit
+SNAP_LIP_MM, SNAP_TRAVEL_MM = 1.0, 3.0
+MAX_TILT_TRIES = 20         # parts tried per file in core/tilt.py     # a housing lip no wider than this, passed within this travel, is a snap fit
 PRESS_FIT_MM = 0.5          # overlaps up to this are treated as a tight fit, and reported
 TRAVELS_WITH_SCREW = ("nut", "washer")    # come away together with the screw they sit on
 TRAVELS_WITH_HOST = ("adhesive", "soldered", "pressed")
@@ -88,7 +90,7 @@ def _shrunk(parts, e):
 
 
 def build_blocking_matrix(parts, fixed, attached, verbose=True, tol=MESH_TOL_MM, notes=None, carried=None,
-                          tilted=None):
+                          tilted=None, riders=None):
     """matrix[part][direction] = sorted list of parts that block that move.
 
     Curved surfaces are approximated by flat triangles that are off by up to `tol`, so a round
@@ -96,9 +98,11 @@ def build_blocking_matrix(parts, fixed, attached, verbose=True, tol=MESH_TOL_MM,
     more than that error. notes (a list) receives every tight-fit assumption that was made.
     carried (a dict) receives all six directions for every part, screws included.
     tilted (a dict) receives the true direction of screws that are not parallel to X, Y or Z;
-    in the matrix they are listed under the nearest axis."""
+    in the matrix they are listed under the nearest axis.
+    riders: {soldered part: its board}. What a rider hits on the way blocks the board."""
+    riders = {a: h for a, h in (riders or {}).items() if h not in fixed and h not in attached}
     names, bounds = [p.name for p in parts], np.array([p.bounds for p in parts])
-    movable = [i for i, p in enumerate(parts) if p.name not in fixed and p.name not in attached]
+    movable = [i for i, p in enumerate(parts) if p.name not in fixed and (p.name not in attached or p.name in riders)]
     if not movable:
         return {}
     metal = np.array([p.category == "fastener" for p in parts])
@@ -156,9 +160,14 @@ def build_blocking_matrix(parts, fixed, attached, verbose=True, tol=MESH_TOL_MM,
                 for n in np.flatnonzero(table.blocked_by(still_map, np.stack([rows, j], axis=1), start,
                                                          np.full(len(i), sg))):
                     full[names[movable[i[n]]]][d].append(names[j[n]])
+    for a, h in riders.items():
+        for d, hits in full.pop(a, {}).items():
+            full[h][d] = list(set(full[h][d]) | (set(hits) - {h}))
     matrix = {}
     for i in movable:
         p = parts[i]
+        if p.name in riders:
+            continue
         dirs = {d: sorted(b) for d, b in full[p.name].items()}
         matrix[p.name] = dirs
         if is_screw(p):
@@ -232,26 +241,78 @@ def find_snaps(parts, matrix, tilted=()):
 
 def plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried, plugged):
     """A removal plan for every target. Only targets that cannot come out otherwise get a second
-    try in which snap-fit lids may be unclipped; those steps say so under "snap"."""
+    try in which snap-fit lids may be unclipped, and a third in which parts may be tilted on their
+    way out; those steps say so under "snap" and "tilt"."""
     planner = Planner(matrix, fixed, attached, locking, centers, carried, plugged)
     plans = {t: planner.plan(t) for t in targets}
     failed = [t for t in targets if not plans[t]["ok"]]
-    snaps = find_snaps(parts, matrix) if failed else {}
+    if not failed:
+        return plans
+    snaps, tilts = find_snaps(parts, matrix), {}
+    loosen = lambda table: {n: ({d: [b for b in bs if b not in snaps[n].get(d, ())] for d, bs in ds.items()}
+                                if n in snaps else ds) for n, ds in table.items()}
+    free, ride = loosen(matrix), loosen(carried or matrix)
     if snaps:
-        loosen = lambda table: {n: ({d: [b for b in bs if b not in snaps[n].get(d, ())] for d, bs in ds.items()}
-                                    if n in snaps else ds) for n, ds in table.items()}
-        planner = Planner(loosen(matrix), fixed, attached, locking, centers, loosen(carried or matrix), plugged)
-        for t in failed:
+        planner = Planner(free, fixed, attached, locking, centers, ride, plugged)
+
+    def take():
+        """Use the current planner for every target that has no plan yet."""
+        for t in [t for t in failed if not plans[t]["ok"]]:
             plan, gone = planner.plan(t), set()
             for s in plan["steps"]:
                 moving = [s["part"], *s.get("unit", [])]
                 gone |= set(moving)
+                way = tilts.get(s["part"])
+                if way and way["direction"] == s["direction"] and len(moving) == 1:
+                    s["tilt"] = {k: way[k] for k in ("axis", "angle", "shift")}
+                    continue
                 snap = sorted({b for m in moving for b in snaps.get(m, {}).get(s["direction"], []) if b not in gone})
                 if snap:
                     s["snap"] = snap
             if plan["ok"]:
                 plans[t] = plan
+
+    take()
+    tried, left = set(), MAX_TILT_TRIES
+    by_name = {p.name: p for p in parts}
+    cables = {c for cs in (plugged or {}).values() for c in cs}
+    stay = lambda: {n for n in free if n not in planner.choice}
+    while left > 0 and any(not plans[t]["ok"] for t in failed):
+        shut = stay()
+        want = _in_the_way([t for t in failed if not plans[t]["ok"]], free, shut, attached)
+        # a part is worth another try only when something around it has become removable
+        todo = [n for n in want if by_name[n].category != "fastener" and n not in tilts and (n, len(shut)) not in tried][:left]
+        found = False
+        for n in todo:
+            tried.add((n, len(shut)))
+            left -= 1
+            crew = [by_name[n]] + [by_name[a] for a, h in attached.items() if h == n
+                                   and by_name[a].bom.get("fastener_type") in ("soldered", "pressed")]
+            mine = {p.name for p in crew}
+            rest = [p for p in parts if p.name not in mine and p.name not in cables]
+            solid = [p for p in rest if p.name in fixed or attached.get(p.name, p.name) in shut or attached.get(p.name) in fixed]
+            names = {p.name for p in solid}
+            way = way_out(crew, solid, [p for p in rest if p.name not in names])
+            if way:
+                tilts[n], found = way, True
+                free = {**free, n: {**free[n], way["direction"]: way["blockers"]}}
+        if not found:
+            break
+        planner = Planner(free, fixed, attached, locking, centers, ride, plugged)
+        take()
     return plans
+
+
+def _in_the_way(targets, matrix, shut, attached):
+    """The targets and the parts without a way out that hold them, nearest first."""
+    seen, queue = {}, [t for t in targets if t in shut]
+    while queue:
+        n = queue.pop(0)
+        if n in seen:
+            continue
+        seen[n] = True
+        queue += [q for bs in matrix[n].values() for q in sorted({attached.get(b, b) for b in bs}) if q in shut and q not in seen]
+    return list(seen)
 
 
 def find_attached(parts, G):
@@ -271,6 +332,14 @@ def find_attached(parts, G):
                  and by_name[n].bom.get("fastener_type") not in TRAVELS_WITH_HOST]
         if cands:
             attached[p.name] = max(cands, key=lambda n: by_name[n].volume)
+    # a chip drawn as several bodies: a piece that touches only other pieces goes where they go
+    loose = [p.name for p in parts if p.name not in attached and p.bom.get("fastener_type") == "soldered"]
+    while loose:
+        found = {n: next((attached[q] for q in sorted(G.neighbors(n)) if q in attached), None) for n in loose}
+        attached.update({n: h for n, h in found.items() if h})
+        if not any(found.values()):
+            break
+        loose = [n for n in loose if not found[n]]
     return attached
 
 
@@ -289,6 +358,12 @@ def stays_with(attached, fixed, parts):
     """Pressed-in and soldered parts of the fixed base are part of the base."""
     kind = {p.name: p.bom.get("fastener_type") for p in parts}
     return set(fixed) | {a for a, h in attached.items() if h in fixed and kind[a] in ("pressed", "soldered")}
+
+
+def soldered_to(attached, parts):
+    """The attached parts that stick out of a board and can catch: {part: board}."""
+    kind = {p.name: p.bom.get("fastener_type") for p in parts}
+    return {a: h for a, h in attached.items() if kind[a] == "soldered"}
 
 
 def find_locking(parts, G):
@@ -345,7 +420,7 @@ if __name__ == "__main__":
     print(f"Attached (leave with their host): {attached}")
     print("\nBuilding blocking matrix (6 directions per part)...")
     carried = {}
-    matrix = build_blocking_matrix(parts, fixed, set(attached), carried=carried)
+    matrix = build_blocking_matrix(parts, fixed, set(attached), carried=carried, riders=soldered_to(attached, parts))
 
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
     planner = Planner(matrix, fixed, attached, locking, centers, carried)

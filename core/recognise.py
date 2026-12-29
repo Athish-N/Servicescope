@@ -25,6 +25,7 @@ BEARINGS = {(3, 10, 4): "623", (4, 13, 5): "624", (5, 16, 5): "625", (6, 19, 6):
             (17, 35, 10): "6003", (20, 42, 12): "6004", (10, 30, 9): "6200", (12, 32, 10): "6201",
             (10, 19, 5): "6800", (12, 21, 5): "6801", (15, 24, 5): "6802", (20, 32, 7): "6804",
             (25, 37, 7): "6805", (10, 22, 6): "6900", (12, 24, 6): "6901", (15, 28, 7): "6902",
+            (8, 16, 4): "688", (4, 9, 2.5): "684", (6, 13, 3.5): "686",
             (4, 8, 2): "MR84", (4, 8, 3): "MR84ZZ", (3, 7, 2): "683", (3, 7, 3): "683ZZ",
             (2, 5, 2.5): "682ZZ", (2, 6, 2.5): "692ZZ", (5, 9, 3): "MR95", (5, 8, 2): "MR85", (25, 32, 4): "61705",
             (20, 27, 4): "61704", (20, 25, 4): "ET2520", (30, 37, 4): "61706", (30, 42, 7): "6806", (17, 26, 5): "6803",
@@ -38,6 +39,7 @@ STEPPERS = {20: "NEMA 8", 28: "NEMA 11", 35.2: "NEMA 14", 39.3: "NEMA 16", 42.2:
             60: "NEMA 24", 86: "NEMA 34"}
 PROFILES = ((15, 15), (20, 20), (20, 40), (20, 60), (30, 30), (30, 60), (40, 40), (40, 80), (45, 45))
 RAILS = {(7, 5): "MGN7", (9, 6.5): "MGN9", (12, 8): "MGN12", (15, 10): "MGN15"}
+MANY_CHIPS = 20             # a plate with this many chip-sized parts is a circuit board
 BOARD_MM = (0.6, 0.8, 1.0, 1.2, 1.6, 2.0)
 
 _EMPTY = {"cyl": np.empty((0, 10)), "plane": np.empty((0, 4)), "n_faces": 0}
@@ -207,14 +209,30 @@ def by_shape(s):
             return _says("fastener", "medium", f"M{size:g} screw", f"threaded {s.screw[0]:.1f} mm shank with a "
                          f"{s.screw[1]:.1f} mm head", fastener_type="screw", fastener_size=f"M{size:g}")
     # nuts and hex spacers
-    if s.hex and s.holes and through:
+    if s.hex and s.holes:
         size = _metric(inner, 0.25) or _metric(inner * 1.2, 0.25)
-        if size and abs(s.hex - HEX_FLATS.get(size, 0)) <= 0.35:
+        flats = HEX_FLATS.get(size, 0)
+        # chamfers make the measured sides a little too small: then the outline has to fit as well
+        fits = abs(s.hex - flats) <= 0.35 if through else 0.88 * flats <= s.hex <= 1.06 * flats
+        if size and fits and (through or (s.side_holes == 1 and flats * 0.98 <= L <= 1.17 * flats)):
             if s.length <= 1.25 * size + 0.3:
                 return _says("fastener", "high", f"M{size:g} nut", f"six sides, {s.hex:.1f} mm across, with a "
                              f"{inner:.1f} mm hole: the size of an M{size:g} nut", fastener_type="nut",
                              fastener_size=f"M{size:g}", drive="none")
             return _says("structure", "high", "Hex spacer", f"six-sided tube, {s.hex:.1f} mm across, {s.length:.0f} mm long")
+    # square nuts: DIN 562 and DIN 557
+    if s.holes and s.side_holes == 1 and abs(L - W) < 0.15 and s.n_faces <= 24 and s.fill > 0.6 and through:
+        size = _metric(2 * s.holes[-1][0], 0.25) or _metric(inner * 1.2, 0.25)
+        if size and abs(W - HEX_FLATS.get(size, 0)) <= 0.3 and 0.4 * size <= T <= 0.95 * size:
+            return _says("fastener", "high", f"M{size:g} square nut", f"{W:.1f} mm square, {T:.1f} mm thick, with one "
+                         f"M{size:g} hole: a standard square nut", fastener_type="nut", fastener_size=f"M{size:g}", drive="none")
+    # set screws: a plain threaded pin with a hex socket in its end
+    if s.bosses and not s.holes and outer >= 0.97 * W and s.length >= 0.98 * L and 0 < s.hex <= 0.7 * outer \
+            and s.length <= 8 * outer:
+        size = _metric(outer, 0.1)
+        if size:
+            return _says("fastener", "high", f"M{size:g} set screw", f"{outer:.1f} mm pin without a head, with a hex socket",
+                         fastener_type="screw", fastener_size=f"M{size:g}", drive="Hex")
     # rings
     if through and outer and W <= outer * 1.03 and s.n_faces <= 14:
         size = _metric(inner, 0.6)
@@ -222,8 +240,8 @@ def by_shape(s):
             return _says("fastener", "high", f"M{size:g} washer", f"flat ring {inner:.1f} x {outer:.1f} x {s.length:.1f} mm",
                          fastener_type="washer", fastener_size=f"M{size:g}", drive="none")
     if s.holes and outer and 2 <= inner <= 6.5 and outer <= 1.8 * inner + 0.6 and s.length <= 13 and s.n_faces > 14 \
-            and W <= 1.8 * inner + 1.5 and s.side_holes <= 1 and through:
-        return _says("other", "medium", "Threaded insert", f"short ribbed sleeve with a {inner:.1f} mm hole, pressed into its host",
+            and W <= 1.8 * inner + 1.5 and s.side_holes <= 1 and (through or s.n_faces >= 100):
+        return _says("other", "medium" if s.length <= 1.3 * outer else "low", "Threaded insert", f"short ribbed sleeve with a {inner:.1f} mm hole, pressed into its host",
                      fastener_type="pressed")
     # stepper motors: standard square flange with a round shaft
     if abs(L - W) < 0.5 or abs(W - T) < 0.5:
@@ -256,6 +274,8 @@ def by_shape(s):
         return _says("component", "low", "Toothed wheel", f"{s.teeth} equal teeth around one axis: a gear, a pulley or a knurled knob?")
     # rods, tubes and spacers
     if s.bosses and len(s.bosses) == 1 and outer >= 0.97 * W and s.length >= 0.98 * L and s.n_faces <= 8:
+        if inner and s.fill < 0.78 and outer <= 1.8 * inner and outer <= 16 and s.length <= 2 * outer:
+            return _says("structure", "low", "Spacer", f"plain sleeve, {inner:.1f} x {outer:.1f} x {L:.1f} mm: a spacer or a needle bearing?")
         if inner and s.fill < 0.78:
             return _says("structure", "medium", "Spacer", f"plain sleeve, {outer:.1f} mm across, {L:.0f} mm long")
         if L > 8 * outer and outer >= 2:
@@ -297,16 +317,41 @@ def recognise(parts, neighbours, housing, known=None):
         same.setdefault((tuple(S[n][0].dims.round(1)), round(S[n][0].volume, -1)), []).append(n)
     twins = {n: g for g in same.values() for n in g}
 
+    mids = {n: b.mean(axis=0) for n, b in box.items()}
+    for n in P:                                        # with a screw through it, a sleeve is a spacer
+        if out[n] and out[n]["label"] == "Spacer" and out[n]["confidence"] == "low":
+            r = S[n][0].dims[0] / 4
+            if any(np.sum(np.abs(mids[q] - mids[n]) < r) >= 2 for q in near(n, "fastener")):
+                out[n].update(confidence="medium", reason=out[n]["reason"].split(":")[0] + ", with a screw through it")
     if not out.get(housing) and not known.get(housing) and S[housing][0].fill > 0.02:
-        out[housing] = _says("structure", "medium", "Housing", "largest part of the product")
+        mid = np.array([box[q].mean(axis=0) for q in P if q != housing]).reshape(-1, 3)
+        holds = np.all((mid > box[housing][0]) & (mid < box[housing][1]), axis=1).mean() if len(mid) else 0.0
+        out[housing] = _says("structure", "medium" if holds >= 0.3 else "low", "Housing", "largest part of the product"
+                             + ("" if holds >= 0.3 else ", but few parts are inside it"))
     base = np.sort(size[housing])[::-1]
-    todo = [n for n in P if out[n] is None or (out[n]["confidence"] == "low" and n != housing)]
+    todo = [n for n in P if out[n] is None or (out[n]["confidence"] == "low" and (n != housing or out[n]["label"] == "Housing"))]
     hold = {n: out[n] for n in todo}
     out.update({n: None for n in todo})
+
+    # a plain pin inside a wheel, a bearing or a small arm is a shaft or a dowel, not a post
+    for n in P:
+        if n in known or not out[n] or out[n]["label"] not in ("Post", "Rod") or out[n]["confidence"] == "low":
+            continue
+        k = int(np.argmax(size[n]))
+        o = [i for i in range(3) if i != k]
+        around = [q for q in near(n) if q != housing and np.all(box[q][0][o] < mids[n][o]) and np.all(box[q][1][o] > mids[n][o])]
+        inside = np.zeros(20, bool)
+        at = np.linspace(box[n][0][k], box[n][1][k], 22)[1:-1]
+        for q in around:
+            inside |= (at > box[q][0][k]) & (at < box[q][1][k])
+        if inside.mean() >= 0.5 and S[n][0].dims[0] <= 60:
+            out[n] = _says("component", "low", "Shaft or pin", f"plain {S[n][0].dims[1]:.1f} mm pin inside {around[0]}: a shaft or a dowel pin?")
 
     for n in todo:                                     # large thin or hollow parts: the enclosure
         s = S[n][0]
         L, W, T = s.dims
+        if n == housing:
+            continue
         if L >= 0.8 * base[0] and W >= 0.8 * base[1]:
             if s.fill < 0.25 and T <= 3 and s.n_faces <= 40:
                 out[n] = _says("other", "medium", "Gasket", "thin frame that follows the outline of the housing",
@@ -333,7 +378,9 @@ def recognise(parts, neighbours, housing, known=None):
         L, W, T = s.dims
         t = _is(T, BOARD_MM, 0.06)
         planes = s.surf["plane"][:, 3]
-        if not t or W < 10 or s.fill < 0.5 or not len(planes) or np.sort(planes)[-2:].sum() < 0.75 * planes.sum():
+        tiny = sum(S[q][0].dims[0] <= 16 and S[q][0].dims[2] <= 3 for q in near(n))
+        crowded = tiny >= MANY_CHIPS and 0.3 <= T <= 2.5      # copper and paint can be drawn on top: any thickness
+        if not (t or crowded) or W < 10 or s.fill < 0.5 or not len(planes) or np.sort(planes)[-2:].sum() < 0.75 * planes.sum():
             continue
         riders = [q for q in near(n) if S[q][0].dims[0] < 30 and cat(q) != "fastener" and S[q][0].volume < s.volume]
         screws = near(n, "fastener")
@@ -342,7 +389,9 @@ def recognise(parts, neighbours, housing, known=None):
         facts = []
         if t == 1.6:
             facts.append("1.6 mm thick, the usual board thickness")
-        if len(riders) >= 4:
+        if crowded:
+            facts += [f"carries {tiny} chip-sized parts"] * 3
+        elif len(riders) >= 4:
             facts += [f"carries {len(riders)} small parts"] * 2
         if len(screws) >= 3:
             facts.append(f"held by {len(screws)} screws")
@@ -372,10 +421,28 @@ def recognise(parts, neighbours, housing, known=None):
         elif len(twins[n]) >= 3 and flat in ends and L <= 40 and T <= 15 and len(touch) == 1:
             out[n] = _says("other", "medium", "Foot", f"one of {len(twins[n])} equal pads on the outside of the product",
                            fastener_type="adhesive")
-        elif T <= 2.05 and T / W < 0.15 and L <= 60 and not s.side_holes and 1 <= len(touch) <= 2 and not near(n, "fastener") \
+        elif T <= 2.05 and T / W < 0.15 and L <= 60 and s.n_faces <= 10 and s.fill > 0.9 and not s.side_holes and 1 <= len(touch) <= 2 and not near(n, "fastener") \
                 and any(cat(q) == "component" for q in touch):
             out[n] = _says("other", "medium", "Thermal pad", f"{T:.0f} mm sheet on a component, not screwed",
                            fastener_type="adhesive")
+
+    # chips drawn as several bodies: small parts that touch nothing but a crowded board and each other
+    chip = lambda q: S[q][0].dims[0] <= 16 and S[q][0].dims[2] <= 3
+    for b in [n for n in P if out[n] and out[n]["label"] == "Circuit board"]:
+        on = [q for q in near(b) if chip(q)]
+        if len(on) < MANY_CHIPS:
+            continue
+        group, queue = set(on), list(on)
+        while queue:
+            for q in near(queue.pop()):
+                if q not in group and q != b and chip(q) and q not in known:
+                    group.add(q)
+                    queue.append(q)
+        for q in group:
+            if q in todo and (not out[q] or out[q]["confidence"] == "low" or out[q]["label"] == "Thermal pad") \
+                    and all(x == b or x in group for x in near(q)):
+                out[q] = _says("other", "medium", "Soldered part", f"small part that sits only on the board {b}",
+                               fastener_type="soldered")
 
     for n in todo:                                     # things that need a human eye
         if out[n]:
@@ -385,9 +452,9 @@ def recognise(parts, neighbours, housing, known=None):
         side, depth = _is(L, FAN_SIDES, 0.3), _is(T, FAN_DEPTHS, 0.3)
         screws, touch = near(n, "fastener"), [q for q in near(n) if cat(q) != "fastener"]
         slot = any(out[q] and out[q]["label"] == "Aluminium profile" for q in near(n))
-        size = _metric(s.hole_d, 0.25) or _metric(s.hole_d * 1.2, 0.25)
-        if slot and s.side_holes == 1 and size and L <= 25 and T >= 1.5 and s.fill > 0.35:
-            out[n] = _says("other", "medium", f"M{size:g} slot nut", f"small block with one {s.hole_d:.1f} mm hole in the "
+        bolt = _metric(s.hole_d, 0.25) or _metric(s.hole_d * 1.2, 0.25)
+        if slot and s.side_holes == 1 and bolt and L <= 25 and T >= 1.5 and s.fill > 0.35:
+            out[n] = _says("other", "medium", f"M{bolt:g} slot nut", f"small block with one {s.hole_d:.1f} mm hole in the "
                            "slot of a profile, where it stays", fastener_type="pressed")
         elif L > 9 * W and W <= 8 and not s.side_holes:
             out[n] = _says("component", "low", "Cable", "long and thin: a cable or a bar?")
@@ -400,6 +467,16 @@ def recognise(parts, neighbours, housing, known=None):
                            f"held by {len(screws)} fasteners")
         elif s.fill > 0.6 and T >= 3 and L >= 9 and s.volume >= 200 and L < 0.7 * base[0] and len(touch) <= 3:
             out[n] = hold[n] or _says("component", "low", "Functional unit", "solid block inside the product; the shape does not show what it is")
+    for n in todo:                                     # small parts that a cable runs through
+        L, W, T = S[n][0].dims
+        if (out[n] and out[n]["label"] != "Functional unit") or L > 25:
+            continue
+        for q in near(n):
+            k = int(np.argmax(size[q]))
+            if out[q] and out[q]["label"] == "Cable" and box[q][0][k] < box[n][0][k] - 1 and box[q][1][k] > box[n][1][k] + 1:
+                out[n] = _says("fastener", "low", "Cable clip", f"small part around {q}, which runs through it: a clip?",
+                               fastener_type="clip", drive="none")
+                break
     for n, r in hold.items():
         out[n] = out[n] or r
     return out

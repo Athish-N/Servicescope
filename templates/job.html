@@ -75,7 +75,7 @@ function component(c) {
       ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
         ${lost.map(l => `<tr><td style="white-space:nowrap">${esc(label(l.criterion))}</td><td class="n">${l.lost}</td><td>${esc(l.why)}</td><td><code>${esc(l.formula)}</code></td></tr>`).join('')}</table></div>` : ''}
       ${c.recommendations.length ? `<h2 style="margin-top:14px">Improvements</h2><ul>${c.recommendations.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
-      <h2 style="margin-top:14px">Removal order</h2><p class="mute">${c.sequence.map(s => esc(s.part) + ' ' + esc(s.direction) + (s.snap ? ' (unclip)' : '') + (s.unplug ? ' (unplug ' + s.unplug.map(esc).join(', ') + ')' : '')).join(' &rarr; ')}</p>
+      <h2 style="margin-top:14px">Removal order</h2><p class="mute">${c.sequence.map(s => esc(s.part) + ' ' + esc(s.direction) + (s.module ? ' (lift out the module, ' + s.module + ' parts)' : '') + (s.snap ? ' (unclip)' : '') + (s.tilt ? (s.tilt.angle ? ' (tilt ' + s.tilt.angle + '&deg;)' : ' (shift first)') : '') + (s.unplug ? ' (unplug ' + s.unplug.map(esc).join(', ') + ')' : '')).join(' &rarr; ')}</p>
     </div></details>`;
 }
 
@@ -96,7 +96,7 @@ function showResult(j) {
           : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}.</div>`}
         ${p.gate_triggered_on.length ? `<p class="bad">Safety rule broken: ${esc(p.gate_triggered_on.join(', '))}</p>` : ''}
         <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
-          ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="${base + encodeURIComponent(f.report)}">Full report</a>
+          ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="/report/${ID}">PDF report</a><a class="btn plain" href="${base + encodeURIComponent(f.report)}">Text report</a>
           <a class="btn plain" href="${base + encodeURIComponent(f.bom)}">Parts list</a>
           ${p.final_score === null ? '' : j.partner ? `<a class="btn" target="_blank" href="/compare/${j.partner.id}/${ID}">Compare with ${esc(j.partner.name)} (${j.partner.score})</a>`
             : `<a class="btn plain" href="/?against=${ID}">Compare with another version</a>`}</div></div>

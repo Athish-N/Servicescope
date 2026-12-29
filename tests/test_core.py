@@ -213,3 +213,128 @@ def test_no_product_score_from_a_few_components():
     most = score_assembly(info, {n: out(n, n != "FAN") for n in names}, contacts, rules, ["BASE"], {})
     assert few["product"]["final_score"] is None and few["parts"]["FAN"]["final_score"] is not None
     assert most["product"]["final_score"] is not None
+
+
+# ---------------------------------------------------------------- ways out that are not a straight line
+def _tray(lip_right, length=60):
+    box = lambda lo, hi: trimesh.creation.box(bounds=[lo, hi])
+    walls = [box([0, 0, -2], [length, 30, 0]), box([-2, 0, -2], [0, 30, 14]), box([length, 0, -2], [length + 2, 30, 14]),
+             box([-2, -2, -2], [length + 2, 0, 14]), box([-2, 30, -2], [length + 2, 32, 14]), box([-.1, 0, 11], [4, 30, 14])]
+    if lip_right:
+        walls.append(box([length - lip_right, 0, 11], [length + .1, 30, 14]))
+    return trimesh.util.concatenate(walls)
+
+
+def _cell_plan(tray, lo, hi):
+    from core.contacts import build_contact_graph
+    from core.loader import Part
+    from core.removal import build_blocking_matrix, find_attached, find_locking, plan_all
+    parts = [Part(0, "BASE", None, tray, {"category": "structure"}),
+             Part(1, "CELL", None, trimesh.creation.box(bounds=[lo, hi]), {"category": "component"})]
+    G, carried = build_contact_graph(parts, tol=0.1), {}
+    held = find_attached(parts, G)
+    matrix = build_blocking_matrix(parts, {"BASE"}, set(held), verbose=False, carried=carried)
+    centers = {p.name: p.mesh.bounds.mean(axis=0) for p in parts}
+    return plan_all(["CELL"], parts, matrix, {"BASE"}, held, find_locking(parts, G), centers, carried, {})["CELL"]
+
+
+def test_part_under_two_lips_is_tilted_out():
+    plan = _cell_plan(_tray(4), [1, 1, 0], [54, 29, 7])
+    assert plan["ok"] and plan["steps"][0]["tilt"]["angle"] > 5
+
+
+def test_part_that_is_really_shut_in_is_refused():
+    assert not _cell_plan(_tray(8), [1, 1, 0], [59, 29, 10])["ok"]
+
+
+def test_module_is_lifted_out_and_opened_on_the_bench():
+    """14 parts that only come off together; without the rest of the product they come apart."""
+    from core.planner import Planner
+    names = [f"M{i}" for i in range(14)]
+    matrix = {n: {"+Z": [names[(i + 1) % 14]], "+X": ["BASE"] + ([names[i - 1]] if i > 1 else [])}
+              for i, n in enumerate(names)}
+    plan = Planner(matrix, {"BASE"}, {}, {}, {n: [0, 0, 0] for n in names}).plan("M3")
+    assert plan["ok"] and len(plan["steps"][0]["module"]) == 14 and plan["steps"][-1]["part"] == "M3"
+    assert all("BASE" not in s["was_blocked_by"] for s in plan["steps"])
+
+
+# ---------------------------------------------------------------- remembered corrections
+def _row(name, category="unknown", review="yes", source="rules", fastener_type=""):
+    return {"instance": name, "category": category, "review": review, "source": source, "reason": "",
+            "fastener_type": fastener_type, "fastener_size": "", "drive": "", "material": "", "confidence": "low"}
+
+
+def _shape(name, faces, size=(20, 10, 5), turn=None):
+    from core.loader import Part
+    mesh = trimesh.creation.box(size)
+    geom = {"verts": mesh.vertices.copy(), "surf": {"cyl": np.empty((0, 10)), "plane": np.empty((0, 4)), "n_faces": faces}}
+    if turn is not None:
+        mesh.apply_transform(trimesh.transformations.rotation_matrix(turn, [1, 2, 3]))
+    return Part(0, name, None, mesh, geom=geom)
+
+
+def test_a_corrected_part_is_recognised_under_another_name(tmp_path):
+    from core import memory
+    store = tmp_path / "learned.json"
+    memory.learn([(_shape("Solid7", 40), _row("Solid7", "fastener", fastener_type="clip"))], "a.step", store)
+    rows = [_row("Body12")]
+    assert memory.apply(rows, memory.recall([_shape("Body12", 40, turn=0.7)], store), "b.step") == 1
+    assert rows[0]["fastener_type"] == "clip" and not rows[0]["review"] and "Solid7" in rows[0]["reason"]
+    assert not memory.recall([_shape("Body12", 40, (20, 10, 5.2))], store)       # another size is another part
+
+
+def test_a_plain_box_is_only_suggested(tmp_path):
+    from core import memory
+    store = tmp_path / "learned.json"
+    memory.learn([(_shape("BATTERY", 6), _row("BATTERY", "component"))], "a.step", store)
+    rows = [_row("Body1")]
+    memory.apply(rows, memory.recall([_shape("Body1", 6)], store), "b.step")
+    assert rows[0]["category"] == "component" and rows[0]["review"] == "yes"
+
+
+def test_the_latest_correction_counts_and_a_clear_name_is_not_overruled(tmp_path):
+    from core import memory
+    store = tmp_path / "learned.json"
+    for cat in ("component", "structure"):
+        memory.learn([(_shape("P", 40), _row("P", cat))], "a.step", store)
+    assert [k["category"] for k in memory.load(store)] == ["structure"]
+    rows = [_row("FAN", "component", review="", source="name")]
+    memory.apply(rows, memory.recall([_shape("FAN", 40)], store), "b.step")
+    assert rows[0]["category"] == "component" and rows[0]["review"] == "yes"
+
+
+def test_connectors_on_a_populated_board_leave_with_it():
+    from core.classify import settle_on_boards
+    chips = [f"U{i}" for i in range(5)]
+    rows = [{**_row("PCB", "component", ""), "material": "FR4"}, _row("USB_C", "component", ""), _row("USB_LOOSE", "component", "")]
+    rows += [_row(c, "other", "", fastener_type="soldered") for c in chips]
+    settle_on_boards(rows, {"PCB": chips + ["USB_C"], "USB_C": ["PCB"], "USB_LOOSE": []})
+    assert [r["fastener_type"] for r in rows[:3]] == ["", "soldered", ""]
+
+
+# ---------------------------------------------------------------- lessons from models that were not used for tuning
+FEAT = {"size": np.array([22.0, 5.7, 5.7]), "axis": 0, "volume": 200.0, "fill": 0.3, "head_ratio": 1.9, "shank_d": 3.0,
+        "round_section": True, "longest": 22.0, "thinnest": 5.7}
+
+
+def test_names_that_misled_on_unseen_models():
+    assert classify_part("insert_m3x5x4", FEAT)["fastener_type"] == "pressed"       # not a screw
+    assert classify_part("M3x8", FEAT)["fastener_type"] == "screw"
+    assert classify_part("1206-Z1P-B", FEAT)["category"] == "unknown"               # an article number, not a chip
+    chip = {**FEAT, "longest": 3.2, "thinnest": 0.5, "round_section": False}
+    assert classify_part("C_1206", chip)["fastener_type"] == "soldered"
+    assert classify_part("SHXX_PIN:1", {**chip, "thinnest": 0.2})["fastener_type"] == "soldered"
+
+
+def test_a_crowded_plate_is_a_board_and_its_chips_are_soldered():
+    from core.recognise import recognise
+    def p(name, size, at):
+        m = trimesh.creation.box(size, trimesh.transformations.translation_matrix(at))
+        plane = np.array([[0, 0, 1, size[0] * size[1]], [0, 0, -1, size[0] * size[1]]], float)
+        return {"name": name, "verts": m.vertices, "faces": m.faces, "volume": m.volume, "bounds": m.bounds,
+                "surf": {"cyl": np.empty((0, 10)), "plane": plane, "n_faces": 6}}
+    parts = [p("a", (60, 40, 1.09), (0, 0, 0))]
+    parts += [p(f"c{i}", (2, 1, 1), (-27 + 4 * (i % 14), -10 + 10 * (i // 14), 1.05)) for i in range(24)]
+    touch = {"a": [f"c{i}" for i in range(24)], **{f"c{i}": ["a"] for i in range(24)}}
+    seen = recognise(parts, touch, "a")
+    assert seen["a"]["label"] == "Circuit board" and seen["c3"]["fastener_type"] == "soldered"

@@ -1,0 +1,130 @@
+"""
+Printable report of one analysis: product score, component scores, reasons, removal order.
+
+  python -m core.pdf_report runs/NAME        writes runs/NAME/<model>_report.pdf
+"""
+import argparse
+import json
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+TONE = {"Good": "#1a7f37", "Fair": "#9a6700", "Poor": "#bc4c00", "Critical": "#cf222e"}
+GRID, HEAD = colors.HexColor("#d0d7de"), colors.HexColor("#f3f5f7")
+DETAILED = 40               # beyond this many components only the lowest scores are explained
+
+
+def _fonts():
+    """A font that has accents and symbols, when the computer has one."""
+    for plain, bold in (("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
+                        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")):
+        if Path(plain).is_file() and Path(bold).is_file():
+            pdfmetrics.registerFont(TTFont("Body", plain))
+            pdfmetrics.registerFont(TTFont("Body-Bold", bold))
+            pdfmetrics.registerFontFamily("Body", normal="Body", bold="Body-Bold", italic="Body", boldItalic="Body-Bold")
+            return "Body", "Body-Bold"
+    return "Helvetica", "Helvetica-Bold"
+
+
+def _how(step):
+    more = []
+    if step.get("module"):
+        more.append(f"lift out the module, {step['module']} parts")
+    if step.get("snap"):
+        more.append("unclip")
+    if step.get("tilt"):
+        more.append(f"tilt {step['tilt']['angle']:g}°" if step["tilt"]["angle"] else "shift first")
+    if step.get("unplug"):
+        more.append("unplug " + ", ".join(step["unplug"]))
+    return f"{step['part']} {step['direction']}" + (f" ({'; '.join(more)})" if more else "")
+
+
+def build_pdf(summary, path):
+    """summary: the content of summary.json of a finished run."""
+    font, bold = _fonts()
+    base = getSampleStyleSheet()["Normal"]
+    P = lambda name, **k: ParagraphStyle(name, parent=base, **{"fontName": font, "fontSize": 9, "leading": 12.5, **k})
+    body, small = P("body"), P("small", fontSize=8, leading=10.5, textColor=colors.HexColor("#57606a"))
+    h1, h2 = P("h1", fontName=bold, fontSize=18, leading=22), P("h2", fontName=bold, fontSize=12, leading=16, spaceBefore=10, spaceAfter=4)
+    h3 = P("h3", fontName=bold, fontSize=10, leading=14, spaceBefore=8)
+    t = lambda s, style=body: Paragraph(escape(str(s)), style)
+    tint = lambda s, band, size=9: Paragraph(f'<font color="{TONE.get(band, "#57606a")}" size="{size}"><b>{escape(str(s))}</b></font>',
+                                            P("big", leading=size * 1.25))
+
+    def table(rows, widths):
+        out = Table(rows, colWidths=[w * mm for w in widths], repeatRows=1)
+        out.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, GRID), ("BACKGROUND", (0, 0), (-1, 0), HEAD),
+                                 ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2.5),
+                                 ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+        return out
+
+    product, conf = summary["product"], summary["confidence"]
+    comps = sorted(summary["components"], key=lambda c: (c["score"] is None, c["score"] or 0, c["name"]))
+    scored = [c for c in comps if c["score"] is not None]
+    out = [t("Serviceability report", h1), t(f"{summary['input']}, {summary['parts']} parts, fixed base: {', '.join(summary['fixed'])}", small),
+           Spacer(1, 4 * mm)]
+    score = "No score" if product["final_score"] is None else f"{product['final_score']} / 100"
+    out += [tint(f"{score}  {product['band']}", product["band"], 20),
+            t(f"{product['scored']} of {product['components']} components scored. Confidence in the input data: {conf['level']}.")]
+    out += [Paragraph("• " + escape(r), small) for r in conf["reasons"]]
+
+    out += [t("Components, hardest first", h2)]
+    rows = [[t(x, P("th", fontName=bold)) for x in ("Component", "Score", "Rating", "Steps", "Minutes", "Safety")]]
+    for c in scored:
+        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t(c["minutes"]),
+                     tint("rule broken", "Critical") if c["gate"] else t("ok")])
+    if scored:
+        out.append(table(rows, (70, 18, 24, 18, 22, 28)))
+    missing = [c for c in comps if c["score"] is None]
+    if missing:
+        out += [t("Not scored", h2)] + [Paragraph(f"<b>{escape(c['name'])}</b>: {escape(str(c['reason']))}", body) for c in missing[:DETAILED]]
+        if len(missing) > DETAILED:
+            out.append(t(f"and {len(missing) - DETAILED} more, listed in the text report", small))
+
+    if scored:
+        out.append(t("Reasons", h2))
+    for c in scored[:DETAILED]:
+        block = [t(f"{c['name']}: {c['score']} ({c['band']})", h3), t(c["justification"]["summary"])]
+        lost = [l for l in c["justification"]["losses"] if l["lost"] > 0]
+        if lost:
+            rows = [[t(x, P("th", fontName=bold)) for x in ("Criterion", "Lost", "Reason", "Calculation, from 0 to 100")]]
+            rows += [[t(l["criterion"].replace("_", " ")), t(l["lost"]), t(l["why"], small), t(l["formula"], small)] for l in lost]
+            block += [Spacer(1, 1.5 * mm), table(rows, (32, 13, 80, 55))]
+        block += [Spacer(1, 1.5 * mm), Paragraph("<b>Removal order:</b> " + escape(" → ".join(_how(s) for s in c["sequence"])), body)]
+        if c["recommendations"]:
+            block.append(Paragraph("<b>Improve:</b> " + escape("; ".join(c["recommendations"])), body))
+        out.append(KeepTogether(block) if len(c["sequence"]) < 30 else Spacer(1, 0))
+        if len(c["sequence"]) >= 30:
+            out += block
+    if len(scored) > DETAILED:
+        out.append(t(f"Reasons are printed for the {DETAILED} lowest scores; the rest are in the text report.", small))
+    out += [Spacer(1, 4 * mm), t("Scores follow fixed rules (rules/rules.yaml). The weights and step times are engineering estimates "
+                                 "that have not been checked against real repairs.", small)]
+
+    def foot(canvas, doc):
+        canvas.setFont(font, 7.5)
+        canvas.setFillColor(colors.HexColor("#57606a"))
+        canvas.drawString(15 * mm, 9 * mm, "ServiceScope")
+        canvas.drawRightString(A4[0] - 15 * mm, 9 * mm, f"Page {doc.page}")
+
+    SimpleDocTemplate(str(path), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm,
+                      bottomMargin=16 * mm, title=f"Serviceability report: {summary['input']}",
+                      author="ServiceScope").build(out, onFirstPage=foot, onLaterPages=foot)
+    return path
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="PDF report of a finished run")
+    ap.add_argument("run", help="folder with summary.json")
+    folder = Path(ap.parse_args().run)
+    s = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    if s.get("status") != "done":
+        raise SystemExit("This run has no result to print.")
+    print("PDF ->", build_pdf(s, folder / f"{Path(s['input']).stem}_report.pdf"))
