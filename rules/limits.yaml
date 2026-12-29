@@ -1,0 +1,29 @@
+# ServiceScope input limits. Edit the numbers; no code changes needed.
+# "fail"  = the file is rejected (the result would be meaningless)
+# "warn"  = the file runs, but the report carries the warning
+
+version: "0.1"
+
+file:
+  allowed_extensions: [".step", ".stp"]      # fail otherwise
+
+parts:
+  min_parts: 3                               # fail below: nothing to take apart
+  warn_parts: 100                            # warn above: the removal step gets slow
+  max_parts: 300                             # fail above: too slow for this proof of concept
+  min_longest_mm: 0.5                        # a part smaller than this is probably a sketch or a thread
+  warn_tiny_share: 0.10                      # warn if more than this share of parts is tiny
+
+names:
+  warn_generic_share: 0.60                   # warn if more than 60 % of names are Body1, Part23 ...
+
+size:
+  min_assembly_mm: 10                        # warn below: probably the wrong units (metres?)
+  max_assembly_mm: 3000                      # warn above: probably the wrong units (micrometres?)
+
+geometry:
+  warn_total_triangles: 1500000              # warn above: slow
+  warn_part_triangles: 200000                # warn above: one part is very detailed (threads?)
+
+housing:
+  warn_ratio: 1.5                            # warn if the biggest part is not this much bigger than the next one

@@ -1,0 +1,17 @@
+{
+  "note": "Hand-derived. Parts in the +Z column above the target (bracket screw heads overhang the battery by 1 mm).",
+  "target": "BATTERY",
+  "direct_blockers_plus_z": [
+    "BATTERY_BRACKET",
+    "BRACKET_SCREW_1",
+    "BRACKET_SCREW_2",
+    "THERMAL_PAD",
+    "PCB",
+    "COVER"
+  ],
+  "hidden_fasteners": [
+    "BRACKET_SCREW_1",
+    "BRACKET_SCREW_2"
+  ],
+  "hidden_reason": "PCB sits 5 mm above the bracket screw heads"
+}

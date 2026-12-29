@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block body %}
+<p class="mute">See how hard each part of a product is to remove and replace, from its CAD file.</p>
+{% if error %}<div class="card bad" role="alert">{{ error }}</div>{% endif %}
+<form class="card" method="post" action="/run" enctype="multipart/form-data">
+  <label for="step">CAD assembly (.step or .stp)</label>
+  <input id="step" type="file" name="step" accept=".step,.stp" required>
+  <label for="bom">Parts list, optional (.csv)</label>
+  <input id="bom" type="file" name="bom" accept=".csv">
+  <label class="check"><input type="checkbox" name="ai" value="1">
+    <span>Use AI to identify unclear parts <span class="mute">(sends part names and sizes to Claude, not the model)</span></span></label>
+  <div class="actions"><button type="submit">Analyse</button></div>
+</form>
+<p class="mute">Needs {{ limits.min_parts }} to {{ limits.max_parts }} separate rigid parts, in millimetres.</p>
+{% endblock %}

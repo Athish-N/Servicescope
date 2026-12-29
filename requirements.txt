@@ -1,0 +1,15 @@
+# core pipeline
+cadquery
+trimesh
+python-fcl
+networkx
+numpy
+scipy
+pyyaml
+# web page
+flask
+# optional
+anthropic         # AI identification of unclear parts
+scikit-learn      # core/timemodel.py (learned repair-time correction)
+matplotlib        # core/contacts.py --plot
+pytest            # tests

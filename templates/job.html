@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block side %}<span class="mute" id="name"></span>{% endblock %}
+{% block body %}
+<div id="view" aria-live="polite"><div class="card">Loading</div></div>
+<script>
+const ID = {{ job_id|tojson }}, TYPES = {{ types|tojson }};
+const view = document.getElementById('view');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tone = s => s >= 75 ? 'good' : s >= 50 ? 'fair' : 'bad';
+const label = c => { const t = c.replaceAll('_', ' '); return t[0].toUpperCase() + t.slice(1); };
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+
+function showProgress(j) {
+  if (!document.getElementById('bar'))
+    view.innerHTML = '<div class="card"><div id="msg"></div><div class="bar"><i id="bar"></i></div></div>';
+  document.getElementById('msg').textContent = j.message;
+  document.getElementById('bar').style.width = (j.pct || 0) + '%';
+}
+
+function showError(text) {
+  view.innerHTML = `<div class="card"><h2 class="bad">This file could not be analysed</h2><p>${esc(text)}</p>
+    <div class="actions"><a class="btn" href="/">Try another file</a></div></div>`;
+}
+
+/* ---------- part list ---------- */
+async function showParts() {
+  const d = await (await fetch('/parts/' + ID)).json();
+  const options = t => Object.entries(TYPES).map(([k, v]) =>
+    `<option value="${k}"${k === t ? ' selected' : ''}>${esc(v)}</option>`).join('');
+  const name = l => esc(l.parts.slice(0, 3).join(', ')) + (l.parts.length > 3 ? ` and ${l.parts.length - 3} more` : '');
+  const rows = ls => `<div class="scroll"><table><tr><th>Part</th><th>Size (mm)</th><th style="min-width:180px">Type</th><th>Why</th></tr>` +
+    ls.map(l => `<tr><td>${name(l)}${l.label ? `<br><span class="mute">${esc(l.label)}</span>` : ''}</td>
+      <td>${l.size.join(' x ')}</td>
+      <td><select data-line="${d.lines.indexOf(l)}" aria-label="Type of ${name(l)}">${options(l.type)}</select></td>
+      <td class="mute">${esc(l.reason)}</td></tr>`).join('') + '</table></div>';
+  const unsure = d.lines.filter(l => l.unsure), sure = d.lines.filter(l => !l.unsure);
+  const nUnsure = unsure.reduce((n, l) => n + l.parts.length, 0);
+  view.innerHTML = `
+    ${d.ai_error ? `<div class="card fair">AI was not used: ${esc(d.ai_error)}.</div>` : ''}
+    <div class="card"><h2>Check the parts</h2>
+      <p class="mute">${nUnsure ? `${plural(nUnsure, 'part')} could not be identified with certainty. Only components get a score.`
+                                : 'Only components get a score.'}</p>
+      ${unsure.length ? rows(unsure) : ''}
+      <details${unsure.length ? '' : ' open'}><summary><b>Identified parts (${sure.reduce((n, l) => n + l.parts.length, 0)})</b></summary>${rows(sure)}</details>
+      <label for="fixed">Base that stays in place</label>
+      <select id="fixed">${d.names.map(n => `<option${n === d.fixed ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <div class="actions"><button id="go">Calculate score</button></div>
+      <p class="bad" id="err" role="alert"></p></div>`;
+  document.getElementById('go').onclick = async () => {
+    const types = {};
+    view.querySelectorAll('select[data-line]').forEach(s => {
+      const l = d.lines[+s.dataset.line];
+      if (l.unsure || s.value !== l.type) l.parts.forEach(p => types[p] = s.value);
+    });
+    const r = await fetch('/confirm/' + ID, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({types, fixed: document.getElementById('fixed').value})});
+    if (r.ok) { view.innerHTML = ''; poll(); }
+    else document.getElementById('err').textContent = (await r.json()).error;
+  };
+}
+
+/* ---------- result ---------- */
+function component(c) {
+  if (c.status !== 'scored')
+    return `<details><summary><b>${esc(c.name)}</b><span class="mute">Not analysed</span></summary>
+      <div class="inner">${esc(c.reason)}</div></details>`;
+  const lost = c.justification.losses;
+  return `<details><summary><b>${esc(c.name)}</b>
+      ${c.gate ? '<span class="bad">Safety rule broken</span>' : ''}
+      <span class="mute">${plural(c.steps, 'step')}, ${c.minutes} min</span>
+      <span class="${tone(c.score)}"><strong>${c.score}</strong> ${esc(c.band)}</span></summary>
+    <div class="inner"><p>${esc(c.justification.summary)}</p>
+      ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
+        ${lost.map(l => `<tr><td style="white-space:nowrap">${esc(label(l.criterion))}</td><td class="n">${l.lost}</td><td>${esc(l.why)}</td><td><code>${esc(l.formula)}</code></td></tr>`).join('')}</table></div>` : ''}
+      ${c.recommendations.length ? `<h2 style="margin-top:14px">Improvements</h2><ul>${c.recommendations.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      <h2 style="margin-top:14px">Removal order</h2><p class="mute">${c.sequence.map(s => esc(s.part) + ' ' + esc(s.direction)).join(' &rarr; ')}</p>
+    </div></details>`;
+}
+
+function showResult(j) {
+  const s = j.summary, base = '/files/' + ID + '/', f = s.files;
+  const edit = j.editable ? '<button class="plain" id="edit">Edit part list</button>' : '';
+  if (s.status === 'rejected') {
+    view.innerHTML = `<div class="card"><h2 class="bad">No score for this file</h2><ul>
+      ${s.preflight.checks.filter(c => c.level === 'fail').map(c => `<li>${esc(c.message)}</li>`).join('')}</ul>
+      <div class="actions">${edit}<a class="btn plain" href="/">Try another file</a></div></div>`;
+  } else if (!s.confidence) {
+    view.innerHTML = '<div class="card">This result was made by an older version. Upload the file again.</div>';
+  } else {
+    const p = s.product, c = s.confidence;
+    view.innerHTML = `<div class="card">
+        <div class="mute">Serviceability</div>
+        ${p.final_score === null ? '<div class="big">No score</div>'
+          : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}.</div>`}
+        ${p.gate_triggered_on.length ? `<p class="bad">Safety rule broken: ${esc(p.gate_triggered_on.join(', '))}</p>` : ''}
+        <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
+          ${edit}${s.fixed ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="${base + encodeURIComponent(f.report)}">Full report</a>
+          <a class="btn plain" href="${base + encodeURIComponent(f.bom)}">Parts list</a></div></div>
+      <div class="card"><h2>Analysis confidence: ${esc(c.level)}</h2>
+        ${c.reasons.length ? `<ul>${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+        <p class="mute" style="margin-top:8px">Times and weights are rule-based estimates, not yet checked against real repairs.</p></div>
+      <div class="card"><h2>Components</h2>${s.components.map(component).join('')}</div>`;
+  }
+  const e = document.getElementById('edit');
+  if (e) e.onclick = showParts;
+}
+
+async function poll() {
+  let j;
+  try { j = await (await fetch('/status/' + ID)).json(); }
+  catch { setTimeout(poll, 3000); return; }
+  document.getElementById('name').textContent = j.name || '';
+  if (j.state === 'running') { showProgress(j); setTimeout(poll, 700); }
+  else if (j.state === 'review') showParts();
+  else if (j.state === 'error') showError(j.error);
+  else showResult(j);
+}
+poll();
+</script>
+{% endblock %}

@@ -1,0 +1,1410 @@
+{
+  "meta": {
+    "step_file": "appliance_revB.step",
+    "step_sha256": "b16d1ce8f87b",
+    "bom_file": "bom_revB.csv",
+    "rules_file": "rules.yaml",
+    "rules_sha256": "13be05265b55",
+    "rule_version": "0.1",
+    "generated": "2026-11-11T08:54:28+00:00"
+  },
+  "product": {
+    "final_score": 74.8,
+    "band": "Fair",
+    "gate_triggered_on": []
+  },
+  "subsystems": {
+    "power": {
+      "components": [
+        "BATTERY"
+      ],
+      "final_score": 71.6,
+      "criteria": {
+        "access": {
+          "score": 50.0,
+          "contribution": 7.5
+        },
+        "step_count": {
+          "score": 60.0,
+          "contribution": 9.0
+        },
+        "fastener_complexity": {
+          "score": 68.0,
+          "contribution": 6.8
+        },
+        "replaceability": {
+          "score": 100.0,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 48.7,
+          "contribution": 7.3
+        },
+        "ergonomics": {
+          "score": 68.0,
+          "contribution": 6.8
+        },
+        "modularity": {
+          "score": 92.0,
+          "contribution": 9.2
+        },
+        "safety": {
+          "score": 100.0,
+          "contribution": 15.0
+        }
+      }
+    },
+    "electronics": {
+      "components": [
+        "PCB"
+      ],
+      "final_score": 69.2,
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 56.0,
+          "contribution": 8.4
+        },
+        "fastener_complexity": {
+          "score": 60.0,
+          "contribution": 6.0
+        },
+        "replaceability": {
+          "score": 85.0,
+          "contribution": 8.5
+        },
+        "repair_time": {
+          "score": 41.3,
+          "contribution": 6.2
+        },
+        "ergonomics": {
+          "score": 78.6,
+          "contribution": 7.86
+        },
+        "modularity": {
+          "score": 60.0,
+          "contribution": 6.0
+        },
+        "safety": {
+          "score": 100.0,
+          "contribution": 15.0
+        }
+      }
+    },
+    "cooling": {
+      "components": [
+        "FAN"
+      ],
+      "final_score": 72.5,
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 56.0,
+          "contribution": 8.4
+        },
+        "fastener_complexity": {
+          "score": 60.0,
+          "contribution": 6.0
+        },
+        "replaceability": {
+          "score": 100.0,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 44.7,
+          "contribution": 6.7
+        },
+        "ergonomics": {
+          "score": 68.0,
+          "contribution": 6.8
+        },
+        "modularity": {
+          "score": 84.0,
+          "contribution": 8.4
+        },
+        "safety": {
+          "score": 100.0,
+          "contribution": 15.0
+        }
+      }
+    },
+    "io": {
+      "components": [
+        "USB_PORT",
+        "SWITCH"
+      ],
+      "final_score": 79.9,
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 72.0,
+          "contribution": 10.8
+        },
+        "fastener_complexity": {
+          "score": 76.0,
+          "contribution": 7.6
+        },
+        "replaceability": {
+          "score": 100.0,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 58.0,
+          "contribution": 8.7
+        },
+        "ergonomics": {
+          "score": 65.0,
+          "contribution": 6.5
+        },
+        "modularity": {
+          "score": 100.0,
+          "contribution": 10.0
+        },
+        "safety": {
+          "score": 100.0,
+          "contribution": 15.0
+        }
+      }
+    },
+    "wiring": {
+      "components": [
+        "HARNESS"
+      ],
+      "final_score": 75.4,
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 64.0,
+          "contribution": 9.6
+        },
+        "fastener_complexity": {
+          "score": 71.2,
+          "contribution": 7.12
+        },
+        "replaceability": {
+          "score": 100.0,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 54.0,
+          "contribution": 8.1
+        },
+        "ergonomics": {
+          "score": 51.0,
+          "contribution": 5.1
+        },
+        "modularity": {
+          "score": 92.0,
+          "contribution": 9.2
+        },
+        "safety": {
+          "score": 100.0,
+          "contribution": 15.0
+        }
+      }
+    }
+  },
+  "parts": {
+    "BATTERY": {
+      "final_score": 71.6,
+      "weighted_score": 71.6,
+      "band": "Fair",
+      "gate_triggered": false,
+      "safety_violations": [],
+      "criteria": {
+        "access": {
+          "score": 50.0,
+          "why": "2 part(s) must come off first: COVER, BATTERY_BRACKET",
+          "weight": 0.15,
+          "contribution": 7.5
+        },
+        "step_count": {
+          "score": 60.0,
+          "why": "11 steps in total (score hits 0 at 25)",
+          "weight": 0.15,
+          "contribution": 9.0
+        },
+        "fastener_complexity": {
+          "score": 68.0,
+          "why": "8 fasteners = 8.0 complexity points",
+          "weight": 0.1,
+          "contribution": 6.8
+        },
+        "replaceability": {
+          "score": 100.0,
+          "why": "working components to disturb: none; adhesive items on the part: 0",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 48.7,
+          "why": "estimated 7.7 min (score hits 0 at 15 min)",
+          "weight": 0.15,
+          "contribution": 7.3
+        },
+        "ergonomics": {
+          "score": 68.0,
+          "why": "part sits 32 mm below the housing opening; tools: Phillips screwdriver",
+          "weight": 0.1,
+          "contribution": 6.8
+        },
+        "modularity": {
+          "score": 92.0,
+          "why": "touches 2 part(s) (BASE, BATTERY_BRACKET); 0 fastener(s) hold it directly",
+          "weight": 0.1,
+          "contribution": 9.2
+        },
+        "safety": {
+          "score": 100.0,
+          "why": "no safety rule broken",
+          "weight": 0.15,
+          "contribution": 15.0
+        }
+      },
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "BRACKET_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "BRACKET_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "BATTERY_BRACKET",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "BRACKET_SCREW_1",
+            "BRACKET_SCREW_2",
+            "COVER"
+          ],
+          "n": 10
+        },
+        {
+          "part": "BATTERY",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "BATTERY_BRACKET",
+            "BRACKET_SCREW_1",
+            "BRACKET_SCREW_2",
+            "COVER"
+          ],
+          "n": 11
+        }
+      ],
+      "metrics": {
+        "estimated_repair_min": 7.7,
+        "reach_depth_mm": 32.0,
+        "tools": [
+          "Phillips screwdriver"
+        ],
+        "obstructing_parts": [
+          "COVER",
+          "BATTERY_BRACKET"
+        ],
+        "n_steps": 11,
+        "n_fasteners": 8
+      },
+      "recommendations": [
+        "Check whether COVER, BATTERY_BRACKET can be made quick-release.",
+        "BATTERY sits 32 mm deep: consider a service access panel or a shallower position."
+      ],
+      "trace": {
+        "part": "BATTERY",
+        "bom_line": "30",
+        "bom_row": {
+          "instance": "BATTERY",
+          "bom_line": "30",
+          "description": "Li-ion battery pack",
+          "category": "component",
+          "material": "Li-ion",
+          "fastener_type": "",
+          "fastener_size": "",
+          "drive": ""
+        },
+        "geometry_bounds_mm": [
+          [
+            -75.0,
+            -12.0,
+            3.0
+          ],
+          [
+            -25.0,
+            12.0,
+            13.0
+          ]
+        ],
+        "rule_version": "0.1",
+        "service_record": null,
+        "step_file": "appliance_revB.step",
+        "step_sha256": "b16d1ce8f87b",
+        "bom_file": "bom_revB.csv",
+        "rules_file": "rules.yaml",
+        "rules_sha256": "13be05265b55"
+      }
+    },
+    "PCB": {
+      "final_score": 69.2,
+      "weighted_score": 69.2,
+      "band": "Fair",
+      "gate_triggered": false,
+      "safety_violations": [],
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "why": "1 part(s) must come off first: COVER",
+          "weight": 0.15,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 56.0,
+          "why": "12 steps in total (score hits 0 at 25)",
+          "weight": 0.15,
+          "contribution": 8.4
+        },
+        "fastener_complexity": {
+          "score": 60.0,
+          "why": "10 fasteners = 10.0 complexity points",
+          "weight": 0.1,
+          "contribution": 6.0
+        },
+        "replaceability": {
+          "score": 85.0,
+          "why": "working components to disturb: none; adhesive items on the part: 1",
+          "weight": 0.1,
+          "contribution": 8.5
+        },
+        "repair_time": {
+          "score": 41.3,
+          "why": "estimated 8.8 min (score hits 0 at 15 min)",
+          "weight": 0.15,
+          "contribution": 6.2
+        },
+        "ergonomics": {
+          "score": 78.6,
+          "why": "part sits 21 mm below the housing opening; tools: Phillips screwdriver",
+          "weight": 0.1,
+          "contribution": 7.86
+        },
+        "modularity": {
+          "score": 60.0,
+          "why": "touches 4 part(s) (STANDOFF_1, STANDOFF_2, STANDOFF_3, STANDOFF_4); 4 fastener(s) hold it directly",
+          "weight": 0.1,
+          "contribution": 6.0
+        },
+        "safety": {
+          "score": 100.0,
+          "why": "no safety rule broken",
+          "weight": 0.15,
+          "contribution": 15.0
+        }
+      },
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "PCB_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "PCB_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "PCB_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 10
+        },
+        {
+          "part": "PCB_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 11
+        },
+        {
+          "part": "PCB",
+          "direction": "+Z",
+          "with": [
+            "THERMAL_PAD"
+          ],
+          "was_blocked_by": [
+            "COVER",
+            "PCB_SCREW_1",
+            "PCB_SCREW_2",
+            "PCB_SCREW_3",
+            "PCB_SCREW_4"
+          ],
+          "n": 12
+        }
+      ],
+      "metrics": {
+        "estimated_repair_min": 8.8,
+        "reach_depth_mm": 21.4,
+        "tools": [
+          "Phillips screwdriver"
+        ],
+        "obstructing_parts": [
+          "COVER"
+        ],
+        "n_steps": 12,
+        "n_fasteners": 10
+      },
+      "recommendations": [
+        "Check whether COVER can be made quick-release.",
+        "10 fasteners must be removed: use fewer, captive, or shared fasteners."
+      ],
+      "trace": {
+        "part": "PCB",
+        "bom_line": "40",
+        "bom_row": {
+          "instance": "PCB",
+          "bom_line": "40",
+          "description": "Main PCB",
+          "category": "component",
+          "material": "FR4",
+          "fastener_type": "",
+          "fastener_size": "",
+          "drive": ""
+        },
+        "geometry_bounds_mm": [
+          [
+            -20.0,
+            -22.0,
+            22.0
+          ],
+          [
+            30.0,
+            22.0,
+            23.6
+          ]
+        ],
+        "rule_version": "0.1",
+        "service_record": null,
+        "step_file": "appliance_revB.step",
+        "step_sha256": "b16d1ce8f87b",
+        "bom_file": "bom_revB.csv",
+        "rules_file": "rules.yaml",
+        "rules_sha256": "13be05265b55"
+      }
+    },
+    "FAN": {
+      "final_score": 72.5,
+      "weighted_score": 72.5,
+      "band": "Fair",
+      "gate_triggered": false,
+      "safety_violations": [],
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "why": "1 part(s) must come off first: COVER",
+          "weight": 0.15,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 56.0,
+          "why": "12 steps in total (score hits 0 at 25)",
+          "weight": 0.15,
+          "contribution": 8.4
+        },
+        "fastener_complexity": {
+          "score": 60.0,
+          "why": "10 fasteners = 10.0 complexity points",
+          "weight": 0.1,
+          "contribution": 6.0
+        },
+        "replaceability": {
+          "score": 100.0,
+          "why": "working components to disturb: none; adhesive items on the part: 0",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 44.7,
+          "why": "estimated 8.3 min (score hits 0 at 15 min)",
+          "weight": 0.15,
+          "contribution": 6.7
+        },
+        "ergonomics": {
+          "score": 68.0,
+          "why": "part sits 32 mm below the housing opening; tools: Phillips screwdriver",
+          "weight": 0.1,
+          "contribution": 6.8
+        },
+        "modularity": {
+          "score": 84.0,
+          "why": "touches 1 part(s) (BASE); 4 fastener(s) hold it directly",
+          "weight": 0.1,
+          "contribution": 8.4
+        },
+        "safety": {
+          "score": 100.0,
+          "why": "no safety rule broken",
+          "weight": 0.15,
+          "contribution": 15.0
+        }
+      },
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "FAN_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "FAN_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "FAN_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 10
+        },
+        {
+          "part": "FAN_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 11
+        },
+        {
+          "part": "FAN",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "FAN_SCREW_1",
+            "FAN_SCREW_2",
+            "FAN_SCREW_3",
+            "FAN_SCREW_4"
+          ],
+          "n": 12
+        }
+      ],
+      "metrics": {
+        "estimated_repair_min": 8.3,
+        "reach_depth_mm": 32.0,
+        "tools": [
+          "Phillips screwdriver"
+        ],
+        "obstructing_parts": [
+          "COVER"
+        ],
+        "n_steps": 12,
+        "n_fasteners": 10
+      },
+      "recommendations": [
+        "Check whether COVER can be made quick-release.",
+        "10 fasteners must be removed: use fewer, captive, or shared fasteners.",
+        "FAN sits 32 mm deep: consider a service access panel or a shallower position."
+      ],
+      "trace": {
+        "part": "FAN",
+        "bom_line": "50",
+        "bom_row": {
+          "instance": "FAN",
+          "bom_line": "50",
+          "description": "40 mm fan",
+          "category": "component",
+          "material": "Mixed",
+          "fastener_type": "",
+          "fastener_size": "",
+          "drive": ""
+        },
+        "geometry_bounds_mm": [
+          [
+            32.0,
+            -20.0,
+            3.0
+          ],
+          [
+            72.0,
+            20.0,
+            13.0
+          ]
+        ],
+        "rule_version": "0.1",
+        "service_record": null,
+        "step_file": "appliance_revB.step",
+        "step_sha256": "b16d1ce8f87b",
+        "bom_file": "bom_revB.csv",
+        "rules_file": "rules.yaml",
+        "rules_sha256": "13be05265b55"
+      }
+    },
+    "USB_PORT": {
+      "final_score": 79.8,
+      "weighted_score": 79.8,
+      "band": "Good",
+      "gate_triggered": false,
+      "safety_violations": [],
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "why": "1 part(s) must come off first: COVER",
+          "weight": 0.15,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 72.0,
+          "why": "8 steps in total (score hits 0 at 25)",
+          "weight": 0.15,
+          "contribution": 10.8
+        },
+        "fastener_complexity": {
+          "score": 76.0,
+          "why": "6 fasteners = 6.0 complexity points",
+          "weight": 0.1,
+          "contribution": 7.6
+        },
+        "replaceability": {
+          "score": 100.0,
+          "why": "working components to disturb: none; adhesive items on the part: 0",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 58.0,
+          "why": "estimated 6.3 min (score hits 0 at 15 min)",
+          "weight": 0.15,
+          "contribution": 8.7
+        },
+        "ergonomics": {
+          "score": 64.0,
+          "why": "part sits 36 mm below the housing opening; tools: Phillips screwdriver",
+          "weight": 0.1,
+          "contribution": 6.4
+        },
+        "modularity": {
+          "score": 100.0,
+          "why": "touches 1 part(s) (BASE); 0 fastener(s) hold it directly",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "safety": {
+          "score": 100.0,
+          "why": "no safety rule broken",
+          "weight": 0.15,
+          "contribution": 15.0
+        }
+      },
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "USB_PORT",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "COVER_SCREW_4"
+          ],
+          "n": 8
+        }
+      ],
+      "metrics": {
+        "estimated_repair_min": 6.3,
+        "reach_depth_mm": 36.0,
+        "tools": [
+          "Phillips screwdriver"
+        ],
+        "obstructing_parts": [
+          "COVER"
+        ],
+        "n_steps": 8,
+        "n_fasteners": 6
+      },
+      "recommendations": [
+        "Check whether COVER can be made quick-release.",
+        "USB_PORT sits 36 mm deep: consider a service access panel or a shallower position."
+      ],
+      "trace": {
+        "part": "USB_PORT",
+        "bom_line": "60",
+        "bom_row": {
+          "instance": "USB_PORT",
+          "bom_line": "60",
+          "description": "USB port board",
+          "category": "component",
+          "material": "Mixed",
+          "fastener_type": "",
+          "fastener_size": "",
+          "drive": ""
+        },
+        "geometry_bounds_mm": [
+          [
+            70.0,
+            -37.0,
+            3.0
+          ],
+          [
+            80.0,
+            -23.0,
+            9.0
+          ]
+        ],
+        "rule_version": "0.1",
+        "service_record": null,
+        "step_file": "appliance_revB.step",
+        "step_sha256": "b16d1ce8f87b",
+        "bom_file": "bom_revB.csv",
+        "rules_file": "rules.yaml",
+        "rules_sha256": "13be05265b55"
+      }
+    },
+    "SWITCH": {
+      "final_score": 80.0,
+      "weighted_score": 80.0,
+      "band": "Good",
+      "gate_triggered": false,
+      "safety_violations": [],
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "why": "1 part(s) must come off first: COVER",
+          "weight": 0.15,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 72.0,
+          "why": "8 steps in total (score hits 0 at 25)",
+          "weight": 0.15,
+          "contribution": 10.8
+        },
+        "fastener_complexity": {
+          "score": 76.0,
+          "why": "6 fasteners = 6.0 complexity points",
+          "weight": 0.1,
+          "contribution": 7.6
+        },
+        "replaceability": {
+          "score": 100.0,
+          "why": "working components to disturb: none; adhesive items on the part: 0",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 58.0,
+          "why": "estimated 6.3 min (score hits 0 at 15 min)",
+          "weight": 0.15,
+          "contribution": 8.7
+        },
+        "ergonomics": {
+          "score": 66.0,
+          "why": "part sits 34 mm below the housing opening; tools: Phillips screwdriver",
+          "weight": 0.1,
+          "contribution": 6.6
+        },
+        "modularity": {
+          "score": 100.0,
+          "why": "touches 1 part(s) (BASE); 0 fastener(s) hold it directly",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "safety": {
+          "score": 100.0,
+          "why": "no safety rule broken",
+          "weight": 0.15,
+          "contribution": 15.0
+        }
+      },
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "SWITCH",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "COVER_SCREW_6"
+          ],
+          "n": 8
+        }
+      ],
+      "metrics": {
+        "estimated_repair_min": 6.3,
+        "reach_depth_mm": 34.0,
+        "tools": [
+          "Phillips screwdriver"
+        ],
+        "obstructing_parts": [
+          "COVER"
+        ],
+        "n_steps": 8,
+        "n_fasteners": 6
+      },
+      "recommendations": [
+        "Check whether COVER can be made quick-release.",
+        "SWITCH sits 34 mm deep: consider a service access panel or a shallower position."
+      ],
+      "trace": {
+        "part": "SWITCH",
+        "bom_line": "61",
+        "bom_row": {
+          "instance": "SWITCH",
+          "bom_line": "61",
+          "description": "Power switch",
+          "category": "component",
+          "material": "Mixed",
+          "fastener_type": "",
+          "fastener_size": "",
+          "drive": ""
+        },
+        "geometry_bounds_mm": [
+          [
+            71.0,
+            25.0,
+            3.0
+          ],
+          [
+            79.0,
+            35.0,
+            11.0
+          ]
+        ],
+        "rule_version": "0.1",
+        "service_record": null,
+        "step_file": "appliance_revB.step",
+        "step_sha256": "b16d1ce8f87b",
+        "bom_file": "bom_revB.csv",
+        "rules_file": "rules.yaml",
+        "rules_sha256": "13be05265b55"
+      }
+    },
+    "HARNESS": {
+      "final_score": 75.4,
+      "weighted_score": 75.4,
+      "band": "Good",
+      "gate_triggered": false,
+      "safety_violations": [],
+      "criteria": {
+        "access": {
+          "score": 75.0,
+          "why": "1 part(s) must come off first: COVER",
+          "weight": 0.15,
+          "contribution": 11.25
+        },
+        "step_count": {
+          "score": 64.0,
+          "why": "10 steps in total (score hits 0 at 25)",
+          "weight": 0.15,
+          "contribution": 9.6
+        },
+        "fastener_complexity": {
+          "score": 71.2,
+          "why": "8 fasteners = 7.2 complexity points",
+          "weight": 0.1,
+          "contribution": 7.12
+        },
+        "replaceability": {
+          "score": 100.0,
+          "why": "working components to disturb: none; adhesive items on the part: 0",
+          "weight": 0.1,
+          "contribution": 10.0
+        },
+        "repair_time": {
+          "score": 54.0,
+          "why": "estimated 6.9 min (score hits 0 at 15 min)",
+          "weight": 0.15,
+          "contribution": 8.1
+        },
+        "ergonomics": {
+          "score": 51.0,
+          "why": "part sits 39 mm below the housing opening; tools: Phillips screwdriver, hands / pry tool",
+          "weight": 0.1,
+          "contribution": 5.1
+        },
+        "modularity": {
+          "score": 92.0,
+          "why": "touches 1 part(s) (BASE); 2 fastener(s) hold it directly",
+          "weight": 0.1,
+          "contribution": 9.2
+        },
+        "safety": {
+          "score": 100.0,
+          "why": "no safety rule broken",
+          "weight": 0.15,
+          "contribution": 15.0
+        }
+      },
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "HARNESS_CLIP_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "HARNESS_CLIP_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "HARNESS",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "HARNESS_CLIP_1",
+            "HARNESS_CLIP_2"
+          ],
+          "n": 10
+        }
+      ],
+      "metrics": {
+        "estimated_repair_min": 6.9,
+        "reach_depth_mm": 39.0,
+        "tools": [
+          "Phillips screwdriver",
+          "hands / pry tool"
+        ],
+        "obstructing_parts": [
+          "COVER"
+        ],
+        "n_steps": 10,
+        "n_fasteners": 8
+      },
+      "recommendations": [
+        "Check whether COVER can be made quick-release.",
+        "HARNESS sits 39 mm deep: consider a service access panel or a shallower position."
+      ],
+      "trace": {
+        "part": "HARNESS",
+        "bom_line": "62",
+        "bom_row": {
+          "instance": "HARNESS",
+          "bom_line": "62",
+          "description": "Wire harness",
+          "category": "component",
+          "material": "Copper",
+          "fastener_type": "",
+          "fastener_size": "",
+          "drive": ""
+        },
+        "geometry_bounds_mm": [
+          [
+            -30.0,
+            -42.0,
+            3.0
+          ],
+          [
+            30.0,
+            -38.0,
+            6.0
+          ]
+        ],
+        "rule_version": "0.1",
+        "service_record": null,
+        "step_file": "appliance_revB.step",
+        "step_sha256": "b16d1ce8f87b",
+        "bom_file": "bom_revB.csv",
+        "rules_file": "rules.yaml",
+        "rules_sha256": "13be05265b55"
+      }
+    }
+  }
+}

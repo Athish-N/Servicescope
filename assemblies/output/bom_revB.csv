@@ -1,0 +1,39 @@
+instance,bom_line,description,category,material,fastener_type,fastener_size,drive
+BASE,10,Housing base,structure,ABS,,,
+GASKET,11,Cover gasket,structure,Silicone,,,
+COVER,12,Top cover,structure,ABS,,,
+LABEL,13,Rating label,other,Paper,adhesive,,
+COVER_SCREW_1,20,Cover screw M3x14,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_2,20,Cover screw M3x14,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_3,20,Cover screw M3x14,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_4,20,Cover screw M3x14,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_5,20,Cover screw M3x14,fastener,Steel,screw,M3,Phillips
+COVER_SCREW_6,20,Cover screw M3x14,fastener,Steel,screw,M3,Phillips
+BATTERY,30,Li-ion battery pack,component,Li-ion,,,
+BATTERY_BRACKET,31,Battery bracket,structure,Steel,,,
+BRACKET_SCREW_1,32,Bracket screw M3x12,fastener,Steel,screw,M3,Phillips
+BRACKET_SCREW_2,32,Bracket screw M3x12,fastener,Steel,screw,M3,Phillips
+PCB,40,Main PCB,component,FR4,,,
+THERMAL_PAD,41,Thermal pad,other,Silicone,adhesive,,
+STANDOFF_1,42,PCB standoff,structure,Brass,,,
+PCB_SCREW_1,43,PCB screw M3x6,fastener,Steel,screw,M3,Phillips
+STANDOFF_2,42,PCB standoff,structure,Brass,,,
+PCB_SCREW_2,43,PCB screw M3x6,fastener,Steel,screw,M3,Phillips
+STANDOFF_3,42,PCB standoff,structure,Brass,,,
+PCB_SCREW_3,43,PCB screw M3x6,fastener,Steel,screw,M3,Phillips
+STANDOFF_4,42,PCB standoff,structure,Brass,,,
+PCB_SCREW_4,43,PCB screw M3x6,fastener,Steel,screw,M3,Phillips
+FAN,50,40 mm fan,component,Mixed,,,
+FAN_SCREW_1,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_2,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_3,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_4,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
+USB_PORT,60,USB port board,component,Mixed,,,
+SWITCH,61,Power switch,component,Mixed,,,
+HARNESS,62,Wire harness,component,Copper,,,
+HARNESS_CLIP_1,63,Harness clip,fastener,Nylon,clip,,none
+HARNESS_CLIP_2,63,Harness clip,fastener,Nylon,clip,,none
+FOOT_1,70,Rubber foot,other,Rubber,adhesive,,
+FOOT_2,70,Rubber foot,other,Rubber,adhesive,,
+FOOT_3,70,Rubber foot,other,Rubber,adhesive,,
+FOOT_4,70,Rubber foot,other,Rubber,adhesive,,

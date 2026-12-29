@@ -1,0 +1,12 @@
+{
+  "note": "Hand-derived. Parts in the +Z column above the target (bracket screw heads overhang the battery by 1 mm).",
+  "target": "BATTERY",
+  "direct_blockers_plus_z": [
+    "BATTERY_BRACKET",
+    "BRACKET_SCREW_1",
+    "BRACKET_SCREW_2",
+    "COVER"
+  ],
+  "hidden_fasteners": [],
+  "hidden_reason": "PCB moved out of the battery zone"
+}

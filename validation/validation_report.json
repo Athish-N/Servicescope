@@ -1,0 +1,6 @@
+{
+  "items": 12,
+  "experts": {
+    "error": "the file was read (36 rows) but the ease_1_to_10 column is empty in every row. Type a rating from 1 to 10 in that column, save as CSV (not .xlsx), and run this again."
+  }
+}

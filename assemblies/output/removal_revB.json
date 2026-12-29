@@ -1,0 +1,1113 @@
+{
+  "fixed": [
+    "BASE"
+  ],
+  "attached": {
+    "LABEL": "COVER",
+    "THERMAL_PAD": "PCB",
+    "FOOT_1": "BASE",
+    "FOOT_2": "BASE",
+    "FOOT_3": "BASE",
+    "FOOT_4": "BASE"
+  },
+  "matrix": {
+    "GASKET": {
+      "+X": [],
+      "-X": [],
+      "+Y": [],
+      "-Y": [],
+      "+Z": [
+        "COVER",
+        "COVER_SCREW_1",
+        "COVER_SCREW_2",
+        "COVER_SCREW_3",
+        "COVER_SCREW_4",
+        "COVER_SCREW_5",
+        "COVER_SCREW_6"
+      ],
+      "-Z": [
+        "BASE",
+        "COVER_SCREW_1",
+        "COVER_SCREW_2",
+        "COVER_SCREW_3",
+        "COVER_SCREW_4",
+        "COVER_SCREW_5",
+        "COVER_SCREW_6",
+        "USB_PORT"
+      ]
+    },
+    "COVER": {
+      "+X": [],
+      "-X": [],
+      "+Y": [],
+      "-Y": [],
+      "+Z": [
+        "COVER_SCREW_1",
+        "COVER_SCREW_2",
+        "COVER_SCREW_3",
+        "COVER_SCREW_4",
+        "COVER_SCREW_5",
+        "COVER_SCREW_6",
+        "LABEL"
+      ],
+      "-Z": [
+        "BASE",
+        "BATTERY",
+        "BATTERY_BRACKET",
+        "BRACKET_SCREW_1",
+        "BRACKET_SCREW_2",
+        "COVER_SCREW_1",
+        "COVER_SCREW_2",
+        "COVER_SCREW_3",
+        "COVER_SCREW_4",
+        "COVER_SCREW_5",
+        "COVER_SCREW_6",
+        "FAN",
+        "FAN_SCREW_1",
+        "FAN_SCREW_2",
+        "FAN_SCREW_3",
+        "FAN_SCREW_4",
+        "FOOT_1",
+        "FOOT_2",
+        "FOOT_3",
+        "FOOT_4",
+        "GASKET",
+        "HARNESS",
+        "HARNESS_CLIP_1",
+        "HARNESS_CLIP_2",
+        "PCB",
+        "PCB_SCREW_1",
+        "PCB_SCREW_2",
+        "PCB_SCREW_3",
+        "PCB_SCREW_4",
+        "STANDOFF_1",
+        "STANDOFF_2",
+        "STANDOFF_3",
+        "STANDOFF_4",
+        "SWITCH",
+        "THERMAL_PAD",
+        "USB_PORT"
+      ]
+    },
+    "COVER_SCREW_1": {
+      "+Z": []
+    },
+    "COVER_SCREW_2": {
+      "+Z": []
+    },
+    "COVER_SCREW_3": {
+      "+Z": []
+    },
+    "COVER_SCREW_4": {
+      "+Z": []
+    },
+    "COVER_SCREW_5": {
+      "+Z": []
+    },
+    "COVER_SCREW_6": {
+      "+Z": []
+    },
+    "BATTERY": {
+      "+X": [
+        "BASE",
+        "FAN"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE",
+        "BRACKET_SCREW_2"
+      ],
+      "-Y": [
+        "BASE",
+        "BRACKET_SCREW_1",
+        "HARNESS"
+      ],
+      "+Z": [
+        "BATTERY_BRACKET",
+        "BRACKET_SCREW_1",
+        "BRACKET_SCREW_2",
+        "COVER"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "BATTERY_BRACKET": {
+      "+X": [
+        "BASE",
+        "FAN_SCREW_1",
+        "FAN_SCREW_2",
+        "FAN_SCREW_3",
+        "FAN_SCREW_4"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE"
+      ],
+      "-Y": [
+        "BASE"
+      ],
+      "+Z": [
+        "BRACKET_SCREW_1",
+        "BRACKET_SCREW_2",
+        "COVER"
+      ],
+      "-Z": [
+        "BASE",
+        "BATTERY",
+        "BRACKET_SCREW_1",
+        "BRACKET_SCREW_2"
+      ]
+    },
+    "BRACKET_SCREW_1": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "BRACKET_SCREW_2": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "PCB": {
+      "+X": [
+        "BASE"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE"
+      ],
+      "-Y": [
+        "BASE"
+      ],
+      "+Z": [
+        "COVER",
+        "LABEL",
+        "PCB_SCREW_1",
+        "PCB_SCREW_2",
+        "PCB_SCREW_3",
+        "PCB_SCREW_4"
+      ],
+      "-Z": [
+        "BASE",
+        "PCB_SCREW_1",
+        "PCB_SCREW_2",
+        "PCB_SCREW_3",
+        "PCB_SCREW_4",
+        "STANDOFF_1",
+        "STANDOFF_2",
+        "STANDOFF_3",
+        "STANDOFF_4",
+        "THERMAL_PAD"
+      ]
+    },
+    "STANDOFF_1": {
+      "+X": [
+        "BASE",
+        "FAN",
+        "FAN_SCREW_1",
+        "FAN_SCREW_3",
+        "PCB_SCREW_3",
+        "STANDOFF_3"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE",
+        "PCB_SCREW_2",
+        "STANDOFF_2"
+      ],
+      "-Y": [
+        "BASE",
+        "HARNESS",
+        "HARNESS_CLIP_1"
+      ],
+      "+Z": [
+        "COVER",
+        "PCB",
+        "PCB_SCREW_1"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "PCB_SCREW_1": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "STANDOFF_2": {
+      "+X": [
+        "BASE",
+        "FAN",
+        "FAN_SCREW_2",
+        "FAN_SCREW_4",
+        "PCB_SCREW_4",
+        "STANDOFF_4"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE"
+      ],
+      "-Y": [
+        "BASE",
+        "HARNESS",
+        "HARNESS_CLIP_1",
+        "PCB_SCREW_1",
+        "STANDOFF_1"
+      ],
+      "+Z": [
+        "COVER",
+        "PCB",
+        "PCB_SCREW_2"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "PCB_SCREW_2": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "STANDOFF_3": {
+      "+X": [
+        "BASE",
+        "FAN",
+        "FAN_SCREW_1",
+        "FAN_SCREW_3"
+      ],
+      "-X": [
+        "BASE",
+        "PCB_SCREW_1",
+        "STANDOFF_1"
+      ],
+      "+Y": [
+        "BASE",
+        "PCB_SCREW_4",
+        "STANDOFF_4"
+      ],
+      "-Y": [
+        "BASE",
+        "HARNESS"
+      ],
+      "+Z": [
+        "COVER",
+        "PCB",
+        "PCB_SCREW_3"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "PCB_SCREW_3": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "STANDOFF_4": {
+      "+X": [
+        "BASE",
+        "FAN",
+        "FAN_SCREW_2",
+        "FAN_SCREW_4"
+      ],
+      "-X": [
+        "BASE",
+        "PCB_SCREW_2",
+        "STANDOFF_2"
+      ],
+      "+Y": [
+        "BASE"
+      ],
+      "-Y": [
+        "BASE",
+        "HARNESS",
+        "PCB_SCREW_3",
+        "STANDOFF_3"
+      ],
+      "+Z": [
+        "COVER",
+        "PCB",
+        "PCB_SCREW_4"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "PCB_SCREW_4": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "FAN": {
+      "+X": [
+        "BASE"
+      ],
+      "-X": [
+        "BASE",
+        "BATTERY",
+        "BRACKET_SCREW_1",
+        "BRACKET_SCREW_2",
+        "STANDOFF_1",
+        "STANDOFF_2",
+        "STANDOFF_3",
+        "STANDOFF_4"
+      ],
+      "+Y": [
+        "BASE",
+        "SWITCH"
+      ],
+      "-Y": [
+        "BASE",
+        "USB_PORT"
+      ],
+      "+Z": [
+        "COVER",
+        "FAN_SCREW_1",
+        "FAN_SCREW_2",
+        "FAN_SCREW_3",
+        "FAN_SCREW_4"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "FAN_SCREW_1": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "FAN_SCREW_2": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "FAN_SCREW_3": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "FAN_SCREW_4": {
+      "+Z": [
+        "COVER"
+      ]
+    },
+    "USB_PORT": {
+      "+X": [
+        "BASE"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE",
+        "FAN",
+        "SWITCH"
+      ],
+      "-Y": [
+        "BASE"
+      ],
+      "+Z": [
+        "COVER",
+        "COVER_SCREW_4"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "SWITCH": {
+      "+X": [
+        "BASE"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE"
+      ],
+      "-Y": [
+        "BASE",
+        "FAN",
+        "USB_PORT"
+      ],
+      "+Z": [
+        "COVER",
+        "COVER_SCREW_6"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "HARNESS": {
+      "+X": [
+        "BASE"
+      ],
+      "-X": [
+        "BASE"
+      ],
+      "+Y": [
+        "BASE",
+        "BATTERY",
+        "HARNESS_CLIP_1",
+        "HARNESS_CLIP_2",
+        "STANDOFF_1",
+        "STANDOFF_2",
+        "STANDOFF_3",
+        "STANDOFF_4"
+      ],
+      "-Y": [
+        "BASE",
+        "HARNESS_CLIP_1",
+        "HARNESS_CLIP_2"
+      ],
+      "+Z": [
+        "COVER",
+        "HARNESS_CLIP_1",
+        "HARNESS_CLIP_2"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "HARNESS_CLIP_1": {
+      "+X": [
+        "BASE",
+        "HARNESS",
+        "HARNESS_CLIP_2"
+      ],
+      "-X": [
+        "BASE",
+        "HARNESS"
+      ],
+      "+Y": [
+        "BASE",
+        "STANDOFF_1",
+        "STANDOFF_2"
+      ],
+      "-Y": [
+        "BASE"
+      ],
+      "+Z": [
+        "COVER"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    },
+    "HARNESS_CLIP_2": {
+      "+X": [
+        "BASE",
+        "HARNESS"
+      ],
+      "-X": [
+        "BASE",
+        "HARNESS",
+        "HARNESS_CLIP_1"
+      ],
+      "+Y": [
+        "BASE"
+      ],
+      "-Y": [
+        "BASE"
+      ],
+      "+Z": [
+        "COVER"
+      ],
+      "-Z": [
+        "BASE"
+      ]
+    }
+  },
+  "plans": {
+    "BATTERY": {
+      "target": "BATTERY",
+      "ok": true,
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "BRACKET_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "BRACKET_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "BATTERY_BRACKET",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "BRACKET_SCREW_1",
+            "BRACKET_SCREW_2",
+            "COVER"
+          ],
+          "n": 10
+        },
+        {
+          "part": "BATTERY",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "BATTERY_BRACKET",
+            "BRACKET_SCREW_1",
+            "BRACKET_SCREW_2",
+            "COVER"
+          ],
+          "n": 11
+        }
+      ],
+      "error": null
+    },
+    "PCB": {
+      "target": "PCB",
+      "ok": true,
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "PCB_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "PCB_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "PCB_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 10
+        },
+        {
+          "part": "PCB_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 11
+        },
+        {
+          "part": "PCB",
+          "direction": "+Z",
+          "with": [
+            "THERMAL_PAD"
+          ],
+          "was_blocked_by": [
+            "COVER",
+            "PCB_SCREW_1",
+            "PCB_SCREW_2",
+            "PCB_SCREW_3",
+            "PCB_SCREW_4"
+          ],
+          "n": 12
+        }
+      ],
+      "error": null
+    },
+    "FAN": {
+      "target": "FAN",
+      "ok": true,
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "FAN_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "FAN_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "FAN_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 10
+        },
+        {
+          "part": "FAN_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 11
+        },
+        {
+          "part": "FAN",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "FAN_SCREW_1",
+            "FAN_SCREW_2",
+            "FAN_SCREW_3",
+            "FAN_SCREW_4"
+          ],
+          "n": 12
+        }
+      ],
+      "error": null
+    },
+    "USB_PORT": {
+      "target": "USB_PORT",
+      "ok": true,
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "USB_PORT",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "COVER_SCREW_4"
+          ],
+          "n": 8
+        }
+      ],
+      "error": null
+    },
+    "SWITCH": {
+      "target": "SWITCH",
+      "ok": true,
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "SWITCH",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "COVER_SCREW_6"
+          ],
+          "n": 8
+        }
+      ],
+      "error": null
+    },
+    "HARNESS": {
+      "target": "HARNESS",
+      "ok": true,
+      "steps": [
+        {
+          "part": "COVER_SCREW_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 1
+        },
+        {
+          "part": "COVER_SCREW_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 2
+        },
+        {
+          "part": "COVER_SCREW_3",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 3
+        },
+        {
+          "part": "COVER_SCREW_4",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 4
+        },
+        {
+          "part": "COVER_SCREW_5",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 5
+        },
+        {
+          "part": "COVER_SCREW_6",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [],
+          "n": 6
+        },
+        {
+          "part": "COVER",
+          "direction": "+Z",
+          "with": [
+            "LABEL"
+          ],
+          "was_blocked_by": [
+            "COVER_SCREW_1",
+            "COVER_SCREW_2",
+            "COVER_SCREW_3",
+            "COVER_SCREW_4",
+            "COVER_SCREW_5",
+            "COVER_SCREW_6"
+          ],
+          "n": 7
+        },
+        {
+          "part": "HARNESS_CLIP_1",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 8
+        },
+        {
+          "part": "HARNESS_CLIP_2",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER"
+          ],
+          "n": 9
+        },
+        {
+          "part": "HARNESS",
+          "direction": "+Z",
+          "with": [],
+          "was_blocked_by": [
+            "COVER",
+            "HARNESS_CLIP_1",
+            "HARNESS_CLIP_2"
+          ],
+          "n": 10
+        }
+      ],
+      "error": null
+    }
+  }
+}

@@ -1,0 +1,346 @@
+"""
+ServiceScope pipeline - from a STEP file to a serviceability report.
+
+prepare()  loads the file and works out what every part is.
+analyse()  finds removal sequences, checks clearance, scores, and writes the reports.
+The web page lets the user correct the part list between the two; run_pipeline() runs both.
+
+One file:
+  python -m core.pipeline analyze yourfile.step --out runs/yourfile
+      [--bom my_bom.csv] [--fixed BASE] [--ai | --ai-response reply.json] [--service records.csv]
+Two revisions (also builds the comparison dashboard):
+  python -m core.pipeline compare revA.step revB.step --out runs/AB
+"""
+import argparse
+import contextlib
+import io
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from core import ai_classify
+from core.clearance import evaluate_clearance, print_report as print_clearance
+from core.contacts import build_contact_graph, graph_to_dict
+from core.loader import clean_row, load_assembly
+from core.planner import Planner
+from core.preflight import preflight, print_result
+from core.removal import build_blocking_matrix, find_attached, find_locking
+from core.scoring import (_read_service, _score, _sha, print_report as print_score, rate_confidence,
+                          score_assembly)
+from core.viewer import _mesh_to_lists, build_data, build_html
+
+
+class PipelineError(Exception):
+    def __init__(self, stage, message):
+        super().__init__(f"[{stage}] {message}")
+        self.stage, self.message = stage, message
+
+
+def _noop(stage, pct, msg):
+    pass
+
+
+ROOT = Path(__file__).resolve().parent.parent
+RULES = ROOT / "rules" / "rules.yaml"
+LIMITS = ROOT / "rules" / "limits.yaml"
+
+
+@dataclass
+class Prepared:
+    """A loaded assembly and what we believe each part is."""
+    step_path: Path
+    parts: list
+    rows: list                 # one BOM row per part, in part order
+    groups: dict               # {group id: [part names]} of identical parts
+    housing: str               # suggested fixed base
+    note: str
+    source: str                # "bom", "rules" or "rules + AI"
+    bom_file: str
+    notes: list = field(default_factory=list)      # assumptions to report
+    ai_error: str = None
+    timing: dict = field(default_factory=dict)
+
+
+def _tick(timing, name, t0):
+    timing[name] = round(time.time() - t0, 1)
+    return time.time()
+
+
+def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, progress=None, tol=0.1):
+    progress = progress or _noop
+    step_path, out = Path(step_path), Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    timing, t0 = {}, time.time()
+
+    progress("load", 5, "Reading the CAD file")
+    try:
+        parts, report = load_assembly(str(step_path), bom_path, tol=tol)
+    except Exception as e:
+        raise PipelineError("load", str(e))
+    parts = [p for p in parts if len(p.mesh.faces)]
+    if not parts:
+        raise PipelineError("load", "no parts found in the file")
+    if bom_path and not any(p.bom for p in parts):
+        raise PipelineError("load", "none of the names in the BOM match a part in the CAD file. The "
+                            f"'instance' column needs names like: {', '.join(p.name for p in parts[:4])}")
+    t0 = _tick(timing, "load", t0)
+
+    progress("classify", 15, "Identifying the parts")
+    infos = [{"name": p.name, "verts": p.mesh.vertices, "volume": p.volume,
+              "bounds": p.bounds.tolist()} for p in parts]
+    feats, housing = ai_classify.analyze_parts(infos)
+    groups, group_of = ai_classify.group_parts(infos, feats)
+    hide_names = _names_useless(parts)
+    guess = lambda ai: ai_classify.merge_rows(infos, feats, housing, groups, group_of, ai, hide_names)
+    guessed, source, ai_error = guess({}), "rules", None
+    if ai_response or (use_ai and any(r["review"] for r in guessed)):
+        try:
+            if ai_response:
+                raw = Path(ai_response).read_text(encoding="utf-8")
+            else:
+                progress("classify", 20, "Asking the AI about unclear parts")
+                G = build_contact_graph(parts, tol=tol)
+                ai_classify.describe_groups(infos, feats, housing, groups, group_of,
+                                            {n: list(G.neighbors(n)) for n in G})
+                raw = ai_classify.call_claude(*ai_classify.build_prompt(groups, len(infos), True, not hide_names))
+                (out / "ai_reply.json").write_text(raw, encoding="utf-8")
+            guessed, source = guess(ai_classify.parse_response(raw)), "rules + AI"
+        except (ai_classify.AIError, ValueError) as e:
+            ai_error = str(e)
+
+    rows = []
+    for p, g in zip(parts, guessed):
+        if p.bom and p.category != "unknown":
+            rows.append({**{k: "" for k in ai_classify.OUT_COLUMNS}, **p.bom, "instance": p.name,
+                         "bom_line": p.bom.get("bom_line", ""), "confidence": "high",
+                         "reason": "from your BOM", "source": "bom", "review": ""})
+        else:
+            if bom_path:
+                g = {**g, "review": "yes", "reason": "missing from your BOM; " + g["reason"]}
+            rows.append(g)
+    for p, r in zip(parts, rows):
+        p.bom = r
+    bom_file = f"{step_path.stem}_bom.csv"
+    ai_classify.write_rows(rows, out / bom_file)
+    _tick(timing, "classify", t0)
+    return Prepared(step_path, parts, rows, {g: v["members"] for g, v in groups.items()}, housing,
+                    report["note"], "bom" if bom_path else source, bom_file,
+                    list(report["bom_notes"]), ai_error, timing)
+
+
+def apply_edits(prep, edits, out_dir):
+    """edits: {part name: {category, fastener_type, material, ...}} confirmed by the user."""
+    allowed = ("category", "fastener_type", "fastener_size", "drive", "material")
+    for p, r in zip(prep.parts, prep.rows):
+        e = edits.get(p.name)
+        if e is None:
+            continue
+        new = {k: str(e[k]).strip()[:60] for k in allowed if k in e}
+        changed = any(new[k] != (r.get(k) or "") for k in new)
+        r.update(new)
+        clean, note = clean_row(r)
+        r.update(clean)
+        if note:
+            prep.notes.append(note)
+        if r["category"] == "fastener" and not r["fastener_type"]:
+            r["fastener_type"] = "screw"
+        r.update(review="", confidence="high")
+        if changed:
+            r.update(source="user", reason="set by the user")
+    ai_classify.write_rows(prep.rows, Path(out_dir) / prep.bom_file)
+
+
+def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limits_path=LIMITS,
+            progress=None, tol=0.1):
+    """Returns a summary dict (also written to <out_dir>/summary.json)."""
+    progress = progress or _noop
+    out, parts = Path(out_dir), prep.parts
+    base, step_path = prep.step_path.stem, prep.step_path
+    rules = yaml.safe_load(Path(rules_path).read_text(encoding="utf-8"))
+    limits = yaml.safe_load(Path(limits_path).read_text(encoding="utf-8"))
+    timing, t0 = dict(prep.timing), time.time()
+    unsure = [r["instance"] for r in prep.rows if r.get("review")]
+    summary = {"input": step_path.name, "files": {"bom": prep.bom_file}, "timing_s": timing,
+               "classification": {"source": prep.source, "review": unsure, "ai_error": prep.ai_error}}
+
+    pre = preflight([{"name": p.name, "bounds": p.bounds.tolist(), "triangles": int(len(p.mesh.faces)),
+                      "category": (p.category if p.category != "unknown" else None)} for p in parts],
+                    prep.note, limits, step_path.suffix)
+    summary["preflight"] = pre
+    if pre["verdict"] == "REJECT":
+        summary["status"] = "rejected"
+        _save(out, summary)
+        return summary
+
+    progress("contacts", 30, "Finding which parts touch")
+    G = build_contact_graph(parts, tol=tol)
+    contacts_json = graph_to_dict(G, tol)
+    t0 = _tick(timing, "contacts", t0)
+
+    progress("removal", 40, "Working out how each part comes out")
+    fixed_set = {fixed or prep.housing}
+    if not fixed_set <= {p.name for p in parts}:
+        raise PipelineError("removal", f"fixed part {sorted(fixed_set)} was not found in the file")
+    attached = {a: h for a, h in find_attached(parts, G).items() if h not in fixed_set}
+    fits = []
+    matrix = build_blocking_matrix(parts, fixed_set, set(attached), verbose=False, tol=tol, notes=fits)
+    centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
+    planner = Planner(matrix, fixed_set, attached, find_locking(parts, G), centers)
+    components = [p.name for p in parts if p.category == "component" and p.name not in fixed_set]
+    plans = {c: planner.plan(c) for c in components}
+    removal_json = {"fixed": sorted(fixed_set), "attached": attached, "matrix": matrix, "plans": plans,
+                    "tight_fits": fits}
+    t0 = _tick(timing, "removal", t0)
+
+    progress("clearance", 70, "Checking screwdriver and hand room")
+    pdata = {p.name: {"verts": p.mesh.vertices, "faces": p.mesh.faces, "category": p.category,
+                      "bom": p.bom} for p in parts}
+    clearance = evaluate_clearance(pdata, removal_json, rules)
+    t0 = _tick(timing, "clearance", t0)
+
+    progress("scoring", 80, "Scoring")
+    info = {p.name: {"category": p.category, "bom": p.bom, "bounds": p.bounds.tolist()} for p in parts}
+    meta = {"step_file": step_path.name, "step_sha256": _sha(step_path), "bom_file": prep.bom_file,
+            "rules_file": Path(rules_path).name, "rules_sha256": _sha(rules_path)}
+    rep = score_assembly(info, plans, contacts_json, rules, sorted(fixed_set), attached, meta,
+                         _read_service(service_path), clearance["fasteners"])
+    used = {s["part"] for pl in plans.values() for s in pl["steps"]}
+    guessed_drive = sum("ASSUMED" in (p.bom.get("reason") or "") for p in parts if p.name in used)
+    if guessed_drive:
+        prep.notes.append(f"the CAD file does not say which screwdriver {guessed_drive} screws need; "
+                          "Phillips is assumed")
+    fit_notes = [n for n in fits if any(n.startswith(u + " and ") for u in used)]
+    warned = [c for c in pre["checks"] if c["level"] == "warn"]      # speed warnings do not matter here
+    rep["confidence"] = rate_confidence(rep, rules, [c["message"] for c in warned if c["id"] not in ("part_count", "detail")],
+                                        unsure, len(parts), prep.notes + fit_notes,
+                                        any(c["id"] == "fasteners" for c in warned))
+    rep["preflight"], rep["classification"] = pre, summary["classification"]
+    t0 = _tick(timing, "scoring", t0)
+
+    progress("viewer", 90, "Building the 3D view")
+    plist = []
+    for p in parts:
+        v, f = _mesh_to_lists(p.mesh)
+        plist.append({"name": p.name, "category": p.category, "bom": p.bom, "v": v, "f": f})
+    html = build_html(build_data(plist, removal_json, rep, clearance))
+    (out / f"{base}_viewer.html").write_text(html, encoding="utf-8")
+    for name, obj in ((f"{base}_score.json", rep), (f"{base}_removal.json", removal_json),
+                      (f"{base}_contacts.json", contacts_json), (f"{base}_clearance.json", clearance)):
+        (out / name).write_text(json.dumps(obj, indent=1, default=str), encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        print_result(pre)
+        print_score(rep)
+        print_clearance(clearance)
+    (out / f"{base}_report.txt").write_text(buf.getvalue(), encoding="utf-8")
+    _tick(timing, "outputs", t0)
+
+    summary.update(
+        status="done", parts=len(parts), fixed=sorted(fixed_set), product=rep["product"],
+        confidence=rep["confidence"],
+        components=[{"name": n, "status": p["status"], "reason": p["reason"], "score": p["final_score"],
+                     "band": p["band"], "steps": p["metrics"].get("n_steps"),
+                     "minutes": p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"],
+                     "justification": p["justification"], "recommendations": p["recommendations"][:3],
+                     "sequence": [{"part": s["part"], "direction": s["direction"]} for s in p["steps"]]}
+                    for n, p in rep["parts"].items()],
+        clearance=clearance["summary"])
+    summary["files"].update(viewer=f"{base}_viewer.html", score=f"{base}_score.json",
+                            report=f"{base}_report.txt", clearance=f"{base}_clearance.json")
+    progress("done", 100, "Done")
+    _save(out, summary)
+    return summary
+
+
+def run_pipeline(step_path, out_dir, bom_path=None, fixed=None, ai_response=None, use_ai=False,
+                 service_path=None, progress=None, tol=0.1):
+    """Both stages without a review in between (used by the command line)."""
+    limits = yaml.safe_load(LIMITS.read_text(encoding="utf-8"))
+    ext = Path(step_path).suffix
+    if ext.lower() not in limits["file"]["allowed_extensions"]:
+        out = Path(out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        summary = {"input": Path(step_path).name, "files": {}, "status": "rejected",
+                   "preflight": preflight([], "", limits, ext)}
+        _save(out, summary)
+        return summary
+    prep = prepare(step_path, out_dir, bom_path, use_ai, ai_response, progress, tol)
+    return analyse(prep, out_dir, fixed, service_path, progress=progress, tol=tol)
+
+
+def _names_useless(parts):
+    """True when most part names are generic (Body1 ...), so names must not drive the guess."""
+    from core.preflight import is_generic
+    return sum(is_generic(p.name) for p in parts) / len(parts) > 0.6
+
+
+def _save(out, summary):
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
+
+
+def print_summary(s):
+    if s["status"] == "rejected":
+        print_result(s["preflight"])
+        return
+    p = s["product"]
+    print(f"\nPRODUCT SERVICEABILITY: {_score(p['final_score'])} / 100 ({p['band']}), "
+          f"{p['scored']} of {p['components']} components scored, confidence {s['confidence']['level']}")
+    for r in s["confidence"]["reasons"]:
+        print(f"  - {r}")
+    for c in s["components"]:
+        if c["status"] != "scored":
+            print(f"  {c['name']:<14} not analysed: {c['reason']}")
+        else:
+            print(f"  {c['name']:<14} {c['score']:>5} {c['band']:<9} {c['steps']} steps {c['minutes']} min"
+                  f"{'  SAFETY RULE BROKEN' if c['gate'] else ''}")
+    if s["classification"].get("ai_error"):
+        print(f"\nAI step skipped: {s['classification']['ai_error']}")
+    print("\nFiles:", ", ".join(s["files"].values()))
+    print("Time per stage (s):", s["timing_s"])
+
+
+# ------------------------------------------------------------------ CLI
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="STEP file -> serviceability report")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("analyze")
+    a.add_argument("step")
+    a.add_argument("--out", required=True)
+    a.add_argument("--bom", default=None)
+    a.add_argument("--fixed", default=None)
+    a.add_argument("--ai", action="store_true", help="ask Claude about unclear parts")
+    a.add_argument("--ai-response", default=None)
+    a.add_argument("--service", default=None)
+    c = sub.add_parser("compare")
+    c.add_argument("step_a")
+    c.add_argument("step_b")
+    c.add_argument("--out", required=True)
+    c.add_argument("--bom-a", default=None)
+    c.add_argument("--bom-b", default=None)
+    c.add_argument("--fixed", default=None)
+    args = ap.parse_args()
+
+    def show(stage, pct, msg):
+        print(f"[{pct:>3}%] {msg}")
+
+    if args.cmd == "analyze":
+        s = run_pipeline(args.step, args.out, args.bom, args.fixed, args.ai_response, args.ai,
+                         service_path=args.service, progress=show)
+        print_summary(s)
+    else:
+        out = Path(args.out)
+        ra = run_pipeline(args.step_a, out / "A", args.bom_a, args.fixed, progress=show)
+        rb = run_pipeline(args.step_b, out / "B", args.bom_b, args.fixed, progress=show)
+        for tag, r in (("A", ra), ("B", rb)):
+            print(f"\n===== Revision {tag} =====")
+            print_summary(r)
+        if ra["status"] == "done" and rb["status"] == "done":
+            from core.dashboard import build_dashboard
+            sa = json.loads((out / "A" / ra["files"]["score"]).read_text(encoding="utf-8"))
+            sb = json.loads((out / "B" / rb["files"]["score"]).read_text(encoding="utf-8"))
+            html = build_dashboard(sa, sb, f"A/{ra['files']['viewer']}", f"B/{rb['files']['viewer']}")
+            (out / "dashboard.html").write_text(html, encoding="utf-8")
+            print(f"\nComparison dashboard: {out / 'dashboard.html'}")

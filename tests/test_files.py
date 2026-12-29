@@ -1,0 +1,75 @@
+"""Whole-pipeline tests on the sample assemblies."""
+import json
+
+import pytest
+
+from conftest import ROOT
+
+OUT = "assemblies/output/"
+needs_samples = pytest.mark.skipif(not (ROOT / "Dump/fan_unit.step").is_file(),
+                                   reason="downloaded sample models are not in the repository")
+REV = {r: (f"{OUT}appliance_rev{r}.step", f"{OUT}bom_rev{r}.csv") for r in "AB"}
+
+
+def comps(s):
+    return {c["name"]: c for c in s["components"]}
+
+
+@pytest.mark.parametrize("rev", ["A", "B"])
+def test_hand_derived_blockers(analysed, rev):
+    _, out = analysed(*REV[rev])
+    truth = json.loads((ROOT / OUT / f"ground_truth_rev{rev}.json").read_text(encoding="utf-8"))
+    removal = json.loads((out / f"appliance_rev{rev}_removal.json").read_text(encoding="utf-8"))
+    assert set(removal["matrix"]["BATTERY"]["+Z"]) == set(truth["direct_blockers_plus_z"])
+
+
+def test_moving_the_pcb_improves_the_battery(analysed):
+    a, b = (comps(analysed(*REV[r])[0])["BATTERY"] for r in "AB")
+    assert (a["steps"], b["steps"]) == (16, 11)
+    assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(71.6)
+
+
+@needs_samples
+def test_fan_unit_scores_the_same_with_and_without_its_bom(analysed):
+    with_bom = analysed("Dump/fan_unit.step", "Dump/fan_unit_bom.csv")[0]
+    without = analysed("Dump/fan_unit.step")[0]
+    assert with_bom["product"]["final_score"] == without["product"]["final_score"] == pytest.approx(76.3)
+
+
+@needs_samples
+def test_air_purifier_is_fully_analysed(analysed):
+    s, _ = analysed("Dump/air_purifier.step", "Dump/air_purifier_bom.csv")
+    assert s["product"]["scored"] == s["product"]["components"] == 9
+    assert comps(s)["BATTERY_1"]["gate"]
+
+
+def test_every_score_is_explained_by_its_points(analysed):
+    s, _ = analysed(*REV["A"])
+    for c in s["components"]:
+        lost = sum(x["lost"] for x in c["justification"]["losses"])
+        assert c["gate"] or 100 - lost == pytest.approx(c["score"], abs=0.5)
+        assert all(x["formula"] and x["why"] for x in c["justification"]["losses"])
+
+
+def test_failed_part_has_a_reason_and_does_not_change_the_average():
+    from core.scoring import rate_confidence, score_assembly
+    import yaml
+    rules = yaml.safe_load((ROOT / "rules/rules.yaml").read_text(encoding="utf-8"))
+    box = [[0, 0, 0], [10, 10, 10]]
+    info = {n: {"category": c, "bom": {}, "bounds": box}
+            for n, c in (("BASE", "structure"), ("FAN", "component"), ("PCB", "component"))}
+    good = {"ok": True, "error": None, "steps": [{"part": "FAN", "direction": "+Z", "with": [], "was_blocked_by": []}]}
+    bad = {"ok": False, "steps": [], "error": "PCB: every direction is blocked by the fixed base"}
+    run = lambda plans: score_assembly(info, plans, {"edges": [], "nodes": []}, rules, ["BASE"], {})
+    rep, only_good = run({"FAN": good, "PCB": bad}), run({"FAN": good})
+    assert rep["product"]["final_score"] == only_good["product"]["final_score"]
+    assert rep["parts"]["PCB"]["final_score"] is None and "straight line" in rep["parts"]["PCB"]["reason"]
+    assert rate_confidence(rep, rules, [], [], 3, [])["level"] == "Low"
+    assert run({"PCB": bad})["product"]["final_score"] is None
+
+
+def test_comparison_dashboard_copes_with_missing_scores(analysed):
+    from core.dashboard import build_dashboard
+    a, b = (json.loads((analysed(*REV[r])[1] / f"appliance_rev{r}_score.json").read_text(encoding="utf-8")) for r in "AB")
+    b["parts"]["FAN"].update(final_score=None, criteria={}, metrics={})
+    assert "not comparable" in build_dashboard(a, b)

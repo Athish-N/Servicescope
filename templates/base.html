@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ServiceScope</title>
+<style>
+:root{--bg:#f5f6f7;--card:#fff;--line:#d9dde1;--text:#1d2227;--mute:#5d6670;--accent:#0b5cad;--good:#19703a;--fair:#8a6100;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#121518;--card:#1b1f24;--line:#323941;--text:#e7eaed;--mute:#9aa4ae;--accent:#6cb0f5;--good:#56c17a;--fair:#dba93a;--bad:#f2857d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:28px 16px 60px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+header a.home{font-size:20px;font-weight:650;color:var(--text);text-decoration:none}
+h2{font-size:17px;margin:0 0 6px}
+p{margin:0 0 10px}
+.mute{color:var(--mute)}.good{color:var(--good)}.fair{color:var(--fair)}.bad{color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px;margin-bottom:14px}
+label{display:block;font-weight:600;margin:14px 0 4px}
+label.check{font-weight:400;display:flex;gap:8px;align-items:flex-start}
+input[type=file],select{width:100%;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+button,a.btn{display:inline-block;padding:8px 16px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--card);font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+button.plain,a.btn.plain{background:transparent;color:var(--accent)}
+button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-size:13px;font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.big{font-size:44px;font-weight:650;line-height:1.1}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+details{border-bottom:1px solid var(--line);padding:10px 0}
+details:last-child{border-bottom:0}
+summary{cursor:pointer;display:flex;gap:12px;align-items:baseline}
+summary b{flex:1;overflow-wrap:anywhere}
+summary::before{content:"+";color:var(--mute);width:10px}
+details[open]>summary::before{content:"\2212"}
+.inner{padding:10px 0 4px 22px}
+ul{margin:6px 0 0;padding-left:20px}
+td{overflow-wrap:anywhere}
+code{font-size:13px}
+</style></head>
+<body><main>
+<header><a class="home" href="/">ServiceScope</a>{% block side %}{% endblock %}</header>
+{% block body %}{% endblock %}
+</main></body></html>

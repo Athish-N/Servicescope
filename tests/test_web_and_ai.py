@@ -1,0 +1,132 @@
+"""The web page flow, and the AI request against a local stand-in for the API."""
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+import app as web
+from conftest import ROOT
+from core import ai_classify
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "RUNS", tmp_path)
+    return web.app.test_client()
+
+
+def wait(client, job):
+    for _ in range(600):
+        s = client.get(f"/status/{job}").get_json()
+        if s["state"] != "running":
+            return s
+        time.sleep(0.1)
+    raise AssertionError("timed out")
+
+
+def upload(client, step, bom=None, **form):
+    data = {"step": (open(ROOT / step, "rb"), step.split("/")[-1]), **form}
+    if bom:
+        data["bom"] = (open(ROOT / bom, "rb"), "bom.csv")
+    return client.post("/run", data=data, content_type="multipart/form-data").location.split("/")[-1]
+
+
+def test_review_then_score(client):
+    job = upload(client, "assemblies/output/appliance_revA.step")
+    s = wait(client, job)
+    if s["state"] == "done":                     # nothing was unclear: the list can still be edited
+        assert s["editable"]
+    lines = client.get(f"/parts/{job}").get_json()["lines"]
+    assert sum(len(l["parts"]) for l in lines) == 38
+    r = client.post(f"/confirm/{job}", json={"types": {"SWITCH": "other", "HARNESS": "structure"}, "fixed": "BASE"})
+    assert r.status_code == 200
+    names = {c["name"] for c in wait(client, job)["summary"]["components"]}
+    assert "HARNESS" not in names and "SWITCH" not in names and "FAN" in names
+
+
+def test_supplied_bom_goes_straight_to_the_score(client):
+    s = wait(client, upload(client, "assemblies/output/appliance_revB.step", "assemblies/output/bom_revB.csv"))
+    assert s["state"] == "done" and s["summary"]["confidence"]["level"] == "High"
+
+
+def test_auto_fix_improves_revision_a(client):
+    job = upload(client, "assemblies/output/appliance_revA.step", "assemblies/output/bom_revA.csv")
+    wait(client, job)
+    r = client.get(f"/fix/{job}")
+    assert r.status_code == 302, r.text
+    assert client.get(r.location).status_code == 200
+    fixes = json.loads((web.RUNS / job / "autofix.json").read_text(encoding="utf-8"))
+    after = json.loads((web.RUNS / job / "fix/after/summary.json").read_text(encoding="utf-8"))
+    assert fixes[0]["gain"] > 0
+    assert after["product"]["final_score"] == pytest.approx(fixes[0]["product_score"], abs=0.2)
+
+
+def test_bad_input(client):
+    import io
+    r = client.post("/run", data={"step": (io.BytesIO(b"x"), "a.stl")}, content_type="multipart/form-data")
+    assert r.status_code == 400
+    r = client.post("/run", data={"step": (io.BytesIO(b"PK123"), "a.step")}, content_type="multipart/form-data")
+    s = wait(client, r.location.split("/")[-1])
+    assert s["state"] == "error" and "ZIP" in s["error"]
+    assert client.get("/files/%2e%2e/app.py").status_code == 404
+    assert client.get("/job/0123456789").status_code == 404
+
+
+@pytest.fixture
+def fake_api(monkeypatch):
+    """A local server that answers like the Messages API and records the request."""
+    seen, reply = {}, {"status": 200}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            seen.update(body=body, headers=dict(self.headers), path=self.path)
+            text = json.dumps({"groups": [{"group": "G1", "category": "structure", "label": "housing",
+                                           "fastener_type": "", "fastener_size": "", "drive": "", "material": "",
+                                           "confidence": 0.9, "reason": "largest part"}]})
+            out = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+                   "content": [{"type": "text", "text": text}], "stop_reason": reply.get("stop", "end_turn"),
+                   "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+            if reply["status"] != 200:
+                out = {"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}
+            raw = json.dumps(out).encode()
+            self.send_response(reply["status"])
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    yield seen, reply
+    srv.shutdown()
+
+
+def test_ai_request_and_reply(fake_api):
+    seen, _ = fake_api
+    groups = ai_classify.parse_response(ai_classify.call_claude("system text", "user text"))
+    assert groups["G1"]["category"] == "structure"
+    b = seen["body"]
+    assert b["model"] == "claude-opus-5-6" and b["fallbacks"] == "default"
+    assert b["output_config"]["effort"] == "medium" and b["output_config"]["format"]["type"] == "json_schema"
+
+
+@pytest.mark.parametrize("change", [{"status": 401}, {"stop": "refusal"}])
+def test_ai_failure_is_reported_not_raised_raw(fake_api, change):
+    fake_api[1].update(change)
+    with pytest.raises(ai_classify.AIError):
+        ai_classify.call_claude("s", "u")
+
+
+def test_page_falls_back_to_rules_when_ai_fails(client, fake_api):
+    fake_api[1]["status"] = 401
+    job = upload(client, "assemblies/output/appliance_revA.step", ai="1")
+    s = wait(client, job)
+    assert s["state"] in ("review", "done")
