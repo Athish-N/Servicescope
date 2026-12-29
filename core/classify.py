@@ -25,24 +25,35 @@ import numpy as np
 # ---------------------------------------------------------------- name rules
 # (regex, category, fastener_type, material). First match wins, so order matters.
 NAME_RULES = [
-    (r"\b(labels?|stickers?|tape|foam|adhesive|glue|foot|feet|overlay)\b", "other", "adhesive", ""),
+    (r"\b(labels?|stickers?|tape|foam|adhesive|glue|foot|feet|overlay|logo|magnets?|aufkleber|gaskets?|seals?)\b", "other", "adhesive", ""),
     (r"\bthermal pads?\b|\bpads?\b", "other", "adhesive", ""),
-    (r"\b(screws?|bolts?)\b|\bm\d(\.\d)?x\d", "fastener", "screw", ""),
-    (r"\b(clips?|snaps?|latch|hooks?)\b", "fastener", "clip", ""),
+    (r"\b(heat ?set|heat ?stakes?|threaded inserts?|inserts?|pem)\b", "other", "pressed", ""),
+    (r"\b(screws?|bolts?|[sbf]hcs|grub|schrauben?|vis|tornillos?)\b|\bm\d(\.\d)?x\d|螺丝|螺钉"
+     r"|\b(din|iso|en) ?(84|85|912|933|931|965|966|7380|7984|7985|7991|4014|4017|4762|7045|7046|7047|10642|14580|14583)\b",
+     "fastener", "screw", ""),
+    (r"\b(clips?|snaps?|latch|hooks?|cable ties?|zip ?ties?|circlips?|retaining rings?|e clips?)\b", "fastener", "clip", ""),
     (r"\brivets?\b", "fastener", "rivet", ""),
-    (r"\b(nuts?|washers?|pins?|studs?)\b", "fastener", "screw", ""),
-    (r"\b(battery|batteries|li ion|lipo|18650)\b", "component", "", "Li-ion"),
+    (r"\b(t ?nuts?|hammerhead( t ?nuts?)?|slot nuts?|nutensteine?)\b", "other", "pressed", ""),      # stays in its profile
+    (r"\b(nuts?|nyloc|muttern?)\b|螺母|\b(din|iso|en) ?(934|985|555|439|4032|4035|10511)\b", "fastener", "nut", ""),
+    (r"\b(washers?|shims?|unterlegscheiben?)\b|\b(din|iso|en) ?(125|127|433|7089|7090|9021)\b", "fastener", "washer", ""),
+    (r"\b(pins?|dowels?|studs?)\b", "fastener", "screw", ""),
+    (r"\b(battery|batteries|li ion|lipo|18650|akku|batterie)\b|电池", "component", "", "Li-ion"),
     (r"\bcells?\b", "component", "", ""),
-    (r"\b(pcb|circuit|mainboard|motherboard|board)\b", "component", "", "FR4"),
-    (r"\b(fan|motor|pump|compressor|blower|filter|heater|valve|relay|transformer|psu|"
-     r"power supply)\b", "component", "", ""),
-    (r"\b(pin headers?|headers?|usb|connectors?|sockets?|jack|ports?|plug|slot|switch|button|led|display|"
-     r"lcd|tft|screen|sensor|speaker|buzzer|camera|microphone|mic|headphone|antenna|harness|cables?|"
-     r"wires?|module)\b", "component", "", ""),
+    (r"\b(pcba?|circuit|mainboard|motherboard|board|raspberry( pi)?|arduino|platine|leiterplatte|octopus|skr|esp ?32)\b",
+     "component", "", "FR4"),
+    (r"\b(fans?|motors?|pumps?|compressor|blower|filters?|heaters?|valves?|relay|ssr|transformer|psu|nema ?\d+|"
+     r"power supply|servos?|steppers?|solenoid|actuator|gearbox|encoder|l(ü|ue)fter|netzteil|pumpe)\b|电机|风扇", "component", "", ""),
+    (r"\b(bearings?|kugellager|6\d\d(2rs|zz)?|f6\d\d(2rs|zz)?|lm\d+l?uu|mgn ?\d+[a-z]*|linear rail|gt2|pulleys?|"
+     r"idlers?|sprockets?|hotend|nozzle|thermistor|extruder|heat ?break|hinges?|touchpad|trackpad|keyboard|springs?)\b", "component", "", ""),
+    (r"\b(harness|cables?|wires?|wiring|kabel|fpc|ffc|ribbon|belts?|ptfe( tubes?)?|hoses?|tubing|bowden)\b", "component", "cable", ""),
+    (r"\b(pin headers?|headers?|usb|hdmi|connectors?|sockets?|jack|ports?|plug|inlet|slot|switch|endstop|button|led|leds|display|"
+     r"lcd|tft|screen|sensor|speaker|buzzer|camera|webcam|microphone|mic|headphone|antenna|module)\b", "component", "", ""),
     (r"\b(cpu|gpu|sdram|ram|pmic|controller|transceiver|capacitors?|resistors?|inductors?|diodes?|"
      r"transistors?|crystal|oscillator|chip|ic)\b", "other", "soldered", ""),
-    (r"\b(housing|case|enclosure|cover|lid|base|shell|chassis|frame|brackets?|mount|baffle|duct|"
-     r"panel|plate|standoffs?|stands?|spacers?|gasket|seal|body|holder|cap)\b", "structure", "", ""),
+    (r"\b(housing|case|enclosure|cover|lid|base|shell|chassis|frame|brackets?|brk|mounts?|mounting|baffle|duct|bezel|"
+     r"panels?|plate|standoffs?|stands?|spacers?|body|holders?|cap|extrusions?|profiles?|corner|"
+     r"doors?|handles?|arm|support|carriage|tray|guide|retainer|block|knob|lens|carriers?|grill|grille|skirts?|diffuser|hinge|vhb|anchor|mask|upper|lower|left|right|geh(ä|ae)use|deckel|halter|rahmen|platte)\b",
+     "structure", "", ""),
 ]
 
 # Circuit-board parts: a reference designator after ':' (0603-NO:C12) or a package code.
@@ -50,8 +61,8 @@ DESIGNATOR = re.compile(r":(c|r|l|d|q|u|ic|fb|led|sw|osc|y|x|j|tp|conn|rn)\d+$",
 PACKAGE = re.compile(r"\b(0201|0402|0603|0805|1206|sot\s?\d+|sod\s?\d+|qfn\s?\d+|qfp\s?\d+|"
                      r"soic\s?\d+|tssop\s?\d+|bga\s?\d*|respack)\b", re.I)
 
-DRIVE_WORDS = [(r"torx|star", "Torx"), (r"allen|hex|socket", "Hex"),
-               (r"phillips|\bph\d|cross", "Phillips"), (r"slot", "slotted")]
+DRIVE_WORDS = [(r"torx|star|14580|14583", "Torx"), (r"allen|hex|socket|[sbf]hcs|\b(912|7380|7984|7991|4762|10642|933|4017)\b", "Hex"),
+               (r"phillips|\bph\d|cross|\b(965|7985|7045|7046|7047)\b", "Phillips"), (r"slot", "slotted")]
 METRIC = [2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0]
 
 
@@ -88,61 +99,61 @@ def nearest_metric(d):
 
 
 # ---------------------------------------------------------------- one part
-def classify_part(name, feat, is_largest=False):
-    """Return dict(category, fastener_type, fastener_size, drive, material, confidence, reason)."""
-    low = re.sub(r"[_\-.]+", " ", name.lower())
-    out = {"category": "unknown", "fastener_type": "", "fastener_size": "", "drive": "",
-           "material": "", "confidence": "low", "reason": ""}
-
-    # 1) the name: the keyword nearest the END wins ("battery bracket" is a bracket)
+def name_rule(name):
+    """What the name says, or None: dict(category, fastener_type, material, word).
+    The keyword nearest the END wins ("battery bracket" is a bracket)."""
+    raw = re.sub(r"([a-z])([A-Z][a-z])", r"\1 \2", name)          # MotorMount -> Motor Mount
+    low = " ".join(re.sub(r"[^\w.]+|_|(?<!\d)\.|\.(?!\d)", " ", raw.lower()).split())
+    low = re.sub(r"\b(v ?\d+|\d+|asm|assembly|step|stp|rev ?\w)$", "", low).strip()   # versions and counters
+    low = re.sub(r"(?<=\w) for .*", "", low)                      # "cover for pcb" is a cover
     best = None
-    for i, (pat, cat, ftype, mat) in enumerate(NAME_RULES):
+    for pat, cat, ftype, mat in NAME_RULES:
         hits = list(re.finditer(pat, low))
-        if hits:
-            end = hits[-1].end()
-            if best is None or end > best[0]:
-                best = (end, i, hits[-1].group(0))
-    if DESIGNATOR.search(name.strip()) or (PACKAGE.search(low) and feat["longest"] < 40):
-        out.update(category="other", fastener_type="soldered", confidence="high",
-                   reason="circuit-board part name: soldered, leaves with its board")
-    elif best:
-        _, i, word = best
-        _, cat, ftype, mat = NAME_RULES[i]
-        out.update(category=cat, fastener_type=ftype, material=mat, confidence="high",
-                   reason=f"name contains '{word}'")
-        if ftype == "soldered":
-            if feat["longest"] > 25:       # too big for a chip: a separate module
+        if hits and (best is None or hits[-1].end() > best[0]):
+            best = (hits[-1].end(), cat, ftype, mat, hits[-1].group(0))
+    if DESIGNATOR.search(name.strip()) or PACKAGE.search(low):
+        return {"category": "other", "fastener_type": "soldered", "material": "", "word": "circuit-board part"}
+    return dict(zip(("category", "fastener_type", "material", "word"), best[1:])) if best else None
+
+
+def classify_part(name, feat, seen=None):
+    """seen: what core/recognise.py says about the shape, or None.
+    Return dict(category, fastener_type, fastener_size, drive, material, confidence, reason, label)."""
+    out = {"category": "unknown", "fastener_type": "", "fastener_size": "", "drive": "",
+           "material": "", "confidence": "low", "label": "", "reason": "neither the name nor the shape says what it is"}
+    low = re.sub(r"[_\-]+", " ", name.lower())
+    rule = name_rule(name)
+    if rule and rule["word"] == "circuit-board part" and not (DESIGNATOR.search(name.strip()) or feat["longest"] < 40):
+        rule = None
+    if rule:
+        out.update({k: rule[k] for k in ("category", "fastener_type", "material")}, confidence="high",
+                   reason=f"name contains '{rule['word']}'")
+        if rule["word"] == "circuit-board part":
+            out["reason"] = "circuit-board part name: soldered, leaves with its board"
+        elif rule["fastener_type"] == "soldered":
+            if feat["longest"] > 25:                   # too big for a chip: a separate module
                 out.update(category="component", fastener_type="")
             out["confidence"] = "medium"
+        # a name can mislead ("stepper upper" is a bracket): what matters is component or not, screw or not
+        kind = lambda c, t: c if c == "component" else ("screw" if t == "screw" else "")
+        if seen and seen["confidence"] != "low" and out["category"] != "unknown" and \
+                kind(seen["category"], seen["fastener_type"]) != kind(out["category"], out["fastener_type"]) and \
+                (seen["confidence"] == "high" or out["category"] == "component"):
+            out.update(confidence="low", reason=out["reason"] + f", but the shape is a {seen['label']}: {seen['reason']}")
+        elif seen and seen["category"] == "fastener" and out["category"] == "fastener":
+            out.update(fastener_size=seen["fastener_size"], drive=seen["drive"])
+    elif seen:
+        out.update({k: seen[k] for k in out if k in seen})
+        out["reason"] = f"{seen['label']}: {seen['reason']}"
 
-    # 2) the shape, when the name did not decide
-    if out["category"] == "unknown":
-        small = feat["longest"] <= 40
-        if small and feat["round_section"] and feat["head_ratio"] >= 1.3:
-            out.update(category="fastener", fastener_type="screw", confidence="medium",
-                       reason="small round part with a wider head (looks like a screw)")
-        elif small and feat["round_section"] and feat["longest"] >= 1.5 * feat["shank_d"] > 0:
-            out.update(category="structure", confidence="low",
-                       reason="small round post without a head (standoff or pin?)")
-        elif is_largest:
-            out.update(category="structure", confidence="medium",
-                       reason="largest part: probably the housing")
-        elif feat["thinnest"] < 0.8 and feat["longest"] < 60:
-            out.update(category="other", fastener_type="adhesive", confidence="low",
-                       reason="very thin small part (label or pad?)")
-        else:
-            out.update(category="unknown", confidence="low",
-                       reason="could not tell: please set the category by hand")
-
-    # 3) fastener details
     if out["category"] == "fastener":
-        m = re.search(r"\bm(\d(?:\.\d)?)(?:x|_|\b)", low)
+        m = re.search(r"\bm(\d(?:\.\d)?)(?=x|\b)", low)
         if m:
             out["fastener_size"] = f"M{float(m.group(1)):g}"
-        elif out["fastener_type"] in ("screw", "rivet") and feat["shank_d"] > 0:
+        elif not out["fastener_size"] and out["fastener_type"] in ("screw", "rivet") and feat["shank_d"] > 0:
             out["fastener_size"] = nearest_metric(feat["shank_d"])
         for pat, drive in DRIVE_WORDS:
-            if re.search(pat, low):
+            if out["fastener_type"] == "screw" and re.search(pat, low):
                 out["drive"] = drive
                 break
         if not out["drive"]:
@@ -155,19 +166,27 @@ def classify_part(name, feat, is_largest=False):
 
 
 # ---------------------------------------------------------------- whole assembly
-def classify_assembly(parts):
-    """parts: list of (name, vertices, volume). Returns list of rows (dicts)."""
-    feats = {n: features(v, vol) for n, v, vol in parts}
-    largest = max(feats, key=lambda n: feats[n]["volume"])
+def classify_assembly(parts, neighbours=None):
+    """parts: list of Part. Returns (rows, name of the likely housing)."""
+    from core.recognise import recognise
+    feats = {p.name: features(p.mesh.vertices, p.volume) for p in parts}
+    housing = max(parts, key=lambda p: float(np.prod(np.maximum(p.size, 1e-9)))).name
+    seen = recognise(facts_of(parts), neighbours or {}, housing)
     rows, lines = [], {}
-    for name, _, _ in parts:
-        c = classify_part(name, feats[name], is_largest=(name == largest))
-        stem = re.sub(r"[_\- ]?\d+$", "", name) or name
-        if stem not in lines:
-            lines[stem] = 10 * (len(lines) + 1)
-        rows.append({"instance": name, "bom_line": lines[stem],
+    for p in parts:
+        c = classify_part(p.name, feats[p.name], seen[p.name])
+        stem = re.sub(r"[_\- ]?\d+$", "", p.name) or p.name
+        lines.setdefault(stem, 10 * (len(lines) + 1))
+        rows.append({"instance": p.name, "bom_line": lines[stem],
                      "description": stem.replace("_", " ").title(), **c})
-    return rows, largest
+    return rows, housing
+
+
+def facts_of(parts):
+    """The input of core/recognise.py."""
+    return [{"name": p.name, "verts": p.mesh.vertices, "faces": p.mesh.faces, "volume": p.volume,
+             "bounds": p.bounds, "surf": p.geom["surf"] if p.geom else None, "geom_id": id(p.geom) if p.geom else None,
+             "local": p.geom["verts"] if p.geom else p.mesh.vertices} for p in parts]
 
 
 COLUMNS = ["instance", "bom_line", "description", "category", "material", "fastener_type",
@@ -208,8 +227,9 @@ if __name__ == "__main__":
 
     parts, report = load_assembly(args.step, None)
     print(report["note"])
-    data = [(p.name, p.mesh.vertices, p.volume) for p in parts]
-    rows, largest = classify_assembly(data)
+    from core.contacts import build_contact_graph
+    G = build_contact_graph(parts)
+    rows, largest = classify_assembly(parts, {n: list(G.neighbors(n)) for n in G})
     out = args.out or str(Path(args.step).with_suffix("")) + "_bom.csv"
     write_csv(rows, out)
     print_summary(rows, largest, out)

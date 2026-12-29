@@ -45,9 +45,13 @@ def inset(mesh, e):
     N = np.asarray(mesh.face_normals)
     A, b = np.zeros((n_v, 3, 3)), np.zeros((n_v, 3))
     area = np.asarray(mesh.area_faces)
-    w = area / max(float(area.max()), 1e-12) + 1e-6
+    top = np.zeros(n_v)
+    np.maximum.at(top, mesh.faces.ravel(), np.repeat(area, 3))
     for k in range(3):
         idx = mesh.faces[:, k]
+        # weights are relative to the largest face at the same vertex: the narrow facets of a small
+        # hole must still count next to a large flat face, or the hole would not grow
+        w = np.maximum(area / np.maximum(top[idx], 1e-12), 0.05)
         np.add.at(A, idx, w[:, None, None] * N[:, :, None] * N[:, None, :])
         np.add.at(b, idx, -e * w[:, None] * N)
     # smallest move that shifts all faces around the vertex by e (least squares)

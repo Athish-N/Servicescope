@@ -16,7 +16,9 @@ Built for **L&T TECHgium**: serviceability evaluation from design data.
 - **Tool and hand room:** checks whether a screwdriver and a hand fit at each screw
 - **Design comparison:** shows what improved between two versions
 - **Auto-fix:** tries moving blocking parts and saves the better design as a new STEP file
-- **Part identification:** uses your parts list, part names and shapes
+- **Part identification:** uses your parts list, part names and shapes. Unclear parts are shown to you, not guessed
+- **Real repair times:** uses your service records instead of the estimate when a part has at least three
+- **Large products:** a 3D printer with 1,414 parts takes about 2 minutes the first time and 20 to 40 seconds after that
 
 ## Screenshots
 
@@ -59,6 +61,8 @@ py -3.13 -m venv .venv
 
 **Compare two versions**
 
+On a result page, choose **Compare with another version** and upload the second file. Or use the command line:
+
 ```powershell
 .\.venv\Scripts\python.exe -m core.pipeline compare assemblies/output/appliance_revA.step assemblies/output/appliance_revB.step --bom-a assemblies/output/bom_revA.csv --bom-b assemblies/output/bom_revB.csv --out runs/AB
 ```
@@ -88,7 +92,9 @@ The score comes from fixed rules in [rules/rules.yaml](rules/rules.yaml), so the
 
 ## Example
 
-The test appliance has 38 parts and two versions. In version A the battery sits under the circuit board. In version B the board has been moved.
+See [every step and calculation explained](docs/HOW_IT_WORKS.md) for this example.
+
+The test appliance has 38 parts. In version A the battery sits under the circuit board. In version B the board has been moved. Version C adds two parts that leave too little room at two fan screws, to test the tool and hand check.
 
 | | Version A | Version B |
 |---|---|---|
@@ -119,10 +125,17 @@ Two tests need downloaded sample models that are not included here, so they are 
 ## Current limits
 
 - **Not validated yet.** Weights and repair times are engineering estimates, not checked against real repairs.
-- Only STEP assemblies with 3 to 300 separate parts are supported.
-- Parts are removed in straight lines. Tilting, bending and cables are not handled.
-- Files without useful part names need manual review.
-- The 3D view needs an internet connection.
+- Only STEP assemblies with 3 to 4,000 separate parts are supported. The largest one tested has 1,414.
+- Parts are removed in straight lines, without tilting or twisting. Interlocked mechanisms such as geared robot legs often cannot be analysed.
+- There is no product score when fewer than half of the components could be analysed.
+- Shape alone identifies standard parts such as screws, bearings, motors, fans and circuit boards. Plain blocks without a useful name need your input.
+- Cables must be named or marked as cables, otherwise they count as rigid parts.
+- A connector soldered to a board is scored as if it could be removed by itself.
+- Details smaller than about 0.3 mm can be missed.
+
+## License
+
+[MIT](LICENSE). The bundled 3D library, three.js, has its [own MIT license](core/vendor/LICENSE-three.txt).
 
 ## Team
 

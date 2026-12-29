@@ -9,8 +9,8 @@ file:
 
 parts:
   min_parts: 3                               # fail below: nothing to take apart
-  warn_parts: 100                            # warn above: the removal step gets slow
-  max_parts: 300                             # fail above: too slow for this proof of concept
+  warn_parts: 1500                           # warn above: takes several minutes
+  max_parts: 4000                            # fail above: not tested
   min_longest_mm: 0.5                        # a part smaller than this is probably a sketch or a thread
   warn_tiny_share: 0.10                      # warn if more than this share of parts is tiny
 

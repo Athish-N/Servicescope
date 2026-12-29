@@ -25,6 +25,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from numba import njit, prange
 
 AXIS_NAME = {(0, 1): "+X", (0, -1): "-X", (1, 1): "+Y", (1, -1): "-Y", (2, 1): "+Z", (2, -1): "-Z"}
 
@@ -101,6 +102,43 @@ def tube_gap(points_by_part, tip, axis, sign, s_from, s_to, radius, ignore=(), s
     return best - radius, who
 
 
+@njit(cache=True, parallel=True)
+def _nearest(P, ptr, lo, hi, tip, u, s_from, s_to, skip, search):
+    """For every tube axis: distance to the closest surface point and the part it belongs to.
+    P[ptr[k]:ptr[k + 1]] are the points of part k, lo/hi its box, skip[n, k] leaves it out."""
+    N, K = len(tip), len(ptr) - 1
+    best, who = np.full(N, np.inf), np.full(N, -1, np.int64)
+    for n in prange(N):
+        near = search
+        for k in range(K):
+            if skip[n, k]:
+                continue
+            # box against tube: distance from the box centre to the axis, and along it
+            r2, along, reach, dist2 = 0.0, 0.0, 0.0, 0.0
+            for d in range(3):
+                h = (hi[k, d] - lo[k, d]) / 2
+                r2 += h * h
+                along += (lo[k, d] + h - tip[n, d]) * u[n, d]
+                reach += h * abs(u[n, d])
+            if along + reach < s_from[n] or along - reach > s_to[n]:
+                continue
+            for d in range(3):
+                x = (lo[k, d] + hi[k, d]) / 2 - tip[n, d] - along * u[n, d]
+                dist2 += x * x
+            if np.sqrt(dist2) - np.sqrt(r2) >= near:
+                continue
+            for i in range(ptr[k], ptr[k + 1]):
+                x, y, z = P[i, 0] - tip[n, 0], P[i, 1] - tip[n, 1], P[i, 2] - tip[n, 2]
+                s = x * u[n, 0] + y * u[n, 1] + z * u[n, 2]
+                if s < s_from[n] or s > s_to[n]:
+                    continue
+                rho = np.sqrt(max(0.0, x * x + y * y + z * z - s * s))
+                if rho < near:
+                    near = rho
+                    best[n], who[n] = rho, k
+    return best, who
+
+
 def classify_gap(gap, tight_mm):
     if gap is None:
         return "ok"
@@ -123,15 +161,55 @@ def tool_for(rules, bom):
 
 
 # ------------------------------------------------------------------ main evaluation
+_SAMPLES = {}                                          # surface points of shapes seen before
+
+
+def _points(p):
+    """Surface points of a part; copies of the same shape share one sample."""
+    if p.get("geom") is None:
+        return sample_surface(p["verts"], p["faces"])
+    g, M = p["geom"], p["matrix"]
+    hit = _SAMPLES.get(id(g))
+    if hit is None or hit[0] is not g:
+        hit = _SAMPLES[id(g)] = (g, sample_surface(g["verts"], g["faces"]))
+        while len(_SAMPLES) > 2000:
+            _SAMPLES.pop(next(iter(_SAMPLES)))
+    return hit[1] @ M[:3, :3].T + M[:3, 3]
+
+
+def head_axis(p):
+    """(centre of the screw head's top, unit vector out of the head) or None without a clear head."""
+    if p.get("axis") is None:
+        ax = screw_axis(p["verts"])
+        if ax is None:
+            return None
+        u = np.zeros(3)
+        u[ax["axis"]] = ax["sign"]
+        return ax["tip"], u
+    u, ways = p["axis"]
+    if len(ways) != 1:
+        return None
+    v, u = np.asarray(p["verts"], float), np.asarray(u, float) * ways[0]
+    s = v @ u
+    e = np.eye(3)[int(np.argmin(np.abs(u)))]
+    a = np.cross(u, e)
+    a /= np.linalg.norm(a)
+    b = np.cross(u, a)
+    end = v[s >= s.max() - 0.25 * np.ptp(s)]
+    mid = lambda w: float((end @ w).min() + (end @ w).max()) / 2
+    return u * float(s.max()) + a * mid(a) + b * mid(b), u
+
+
 def evaluate_clearance(parts, removal, rules, points=None):
     """
-    parts   : {name: {"verts": array, "faces": array, "category": str, "bom": dict}}
+    parts   : {name: {"verts": array, "faces": array, "category": str, "bom": dict,
+                      "geom", "matrix": optional shared shape and its position,
+                      "axis": optional (unit vector, [ways out]) from core.removal.screw_axis}}
     removal : the removal json ({"plans":..., "attached":...})
     points  : optional {name: point array}; sampled from the meshes when omitted
     Returns {"settings": ..., "fasteners": {name: {...}}, "summary": {...}}
     """
     C = rules["clearance"]
-    pts = points or {n: sample_surface(p["verts"], p["faces"]) for n, p in parts.items()}
     attached = removal.get("attached", {})
 
     # blockers of every fastener (effective blockers, identical in every plan)
@@ -141,28 +219,48 @@ def evaluate_clearance(parts, removal, rules, points=None):
             if parts.get(st["part"], {}).get("category") == "fastener":
                 blockers.setdefault(st["part"], list(st.get("was_blocked_by", [])))
 
-    out = {}
+    rows = []
     for name, blk in sorted(blockers.items()):
-        ax = screw_axis(parts[name]["verts"])
         bom = parts[name].get("bom", {})
+        ax = head_axis(parts[name])
         if ax is None or (bom.get("fastener_type") not in ("screw", None, "")):
             continue                                   # clips, rivets, headless pins: not checked
         removed = set(blk) | {a for a, h in attached.items() if h in blk} | {name}
-        tool, code, r_shaft = tool_for(rules, bom)
+        rows.append((name, ax[0], ax[1], removed, *tool_for(rules, bom)))
+
+    out = {}
+    if rows:
         L, rh, hl = C["shaft_length_mm"], C["hand_radius_mm"], C["hand_length_mm"]
-        g_s, w_s = tube_gap(pts, ax["tip"], ax["axis"], ax["sign"], 0.05, L, r_shaft, removed)
-        g_h, w_h = tube_gap(pts, ax["tip"], ax["axis"], ax["sign"], L, L + hl, rh, removed)
-        out[name] = {
-            "direction": AXIS_NAME[(ax["axis"], ax["sign"])],
-            "tip": [round(float(x), 2) for x in ax["tip"]],
-            "tool": f"{tool} {code}".strip(), "shaft_radius_mm": round(r_shaft, 2),
-            "shaft_gap_mm": None if g_s is None else round(g_s, 2),
-            "shaft_status": classify_gap(g_s, C["tight_gap_mm"]), "shaft_limited_by": w_s,
-            "hand_gap_mm": None if g_h is None else round(g_h, 2),
-            "hand_status": "blocked" if (g_h is not None and g_h < 0) else "ok",
-            "hand_limited_by": w_h,
-            "removed_before": sorted(removed - {name}),
-        }
+        names = list(parts)
+        at = {n: k for k, n in enumerate(names)}
+        P = [np.asarray(points[n], float) if points else _points(parts[n]) for n in names]
+        lo = np.array([p.min(axis=0) if len(p) else np.full(3, np.inf) for p in P])
+        hi = np.array([p.max(axis=0) if len(p) else np.full(3, np.inf) for p in P])
+        ptr = np.cumsum([0] + [len(p) for p in P])
+        skip = np.zeros((len(rows), len(names)), np.bool_)
+        for n, r in enumerate(rows):
+            skip[n, [at[x] for x in r[3] if x in at]] = True
+        skip |= np.array([len(p) == 0 for p in P])
+        tip, u = np.array([r[1] for r in rows]), np.array([r[2] for r in rows])
+        full, n = np.vstack(P), len(rows)
+        shaft = _nearest(full, ptr, lo, hi, tip, u, np.full(n, 0.05), np.full(n, float(L)), skip, 80.0)
+        hand = _nearest(full, ptr, lo, hi, tip, u, np.full(n, float(L)), np.full(n, float(L + hl)), skip, 80.0)
+        for i, (name, tip_i, u_i, removed, tool, code, r_shaft) in enumerate(rows):
+            g_s, w_s = (None, None) if shaft[1][i] < 0 else (float(shaft[0][i]) - r_shaft, names[shaft[1][i]])
+            g_h, w_h = (None, None) if hand[1][i] < 0 else (float(hand[0][i]) - rh, names[hand[1][i]])
+            k = int(np.argmax(np.abs(u_i)))
+            out[name] = {
+                "direction": AXIS_NAME[(k, 1 if u_i[k] > 0 else -1)],
+                "axis": [round(float(x), 5) for x in u_i],
+                "tip": [round(float(x), 2) for x in tip_i],
+                "tool": f"{tool} {code}".strip(), "shaft_radius_mm": round(r_shaft, 2),
+                "shaft_gap_mm": None if g_s is None else round(g_s, 2),
+                "shaft_status": classify_gap(g_s, C["tight_gap_mm"]), "shaft_limited_by": w_s,
+                "hand_gap_mm": None if g_h is None else round(g_h, 2),
+                "hand_status": "blocked" if (g_h is not None and g_h < 0) else "ok",
+                "hand_limited_by": w_h,
+                "removed_before": sorted(removed - {name}),
+            }
     summary = {
         "checked": len(out),
         "shaft_blocked": sum(1 for v in out.values() if v["shaft_status"] == "blocked"),
@@ -170,6 +268,14 @@ def evaluate_clearance(parts, removal, rules, points=None):
         "hand_blocked": sum(1 for v in out.values() if v["hand_status"] == "blocked"),
     }
     return {"settings": C, "fasteners": out, "summary": summary}
+
+
+def part_data(parts):
+    """The first input of evaluate_clearance() from loaded parts."""
+    from core.removal import is_screw, screw_axis as true_axis
+    return {p.name: {"verts": p.mesh.vertices, "faces": p.mesh.faces, "category": p.category, "bom": p.bom,
+                     "geom": p.geom, "matrix": p.matrix,
+                     "axis": true_axis(p) if is_screw(p) else None} for p in parts}
 
 
 def print_report(res):
@@ -205,8 +311,7 @@ if __name__ == "__main__":
     from core.loader import load_assembly      # needs cadquery, imported only here
 
     loaded, _ = load_assembly(args.step, args.bom)
-    parts = {p.name: {"verts": p.mesh.vertices, "faces": p.mesh.faces,
-                      "category": p.category, "bom": p.bom} for p in loaded}
+    parts = part_data(loaded)
     removal = json.loads(Path(args.removal).read_text(encoding="utf-8"))
     rules = yaml.safe_load(Path(args.rules).read_text(encoding="utf-8"))
     res = evaluate_clearance(parts, removal, rules)

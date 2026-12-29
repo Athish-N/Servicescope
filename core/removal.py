@@ -2,8 +2,8 @@
 ServiceScope step 4a - removal directions and disassembly order.
 
 For every movable part and each of the 6 axis directions (+X -X +Y -Y +Z -Z) the
-part is slid away in small steps and checked against every other part with FCL.
-Parts it would hit are its "blockers" for that direction (the blocking matrix).
+part is slid away and every part it would hit is a "blocker" for that direction (the blocking
+matrix). Height maps answer this in one comparison per pair, see core/sweep.py.
 core/planner.py then turns the matrix into an ordered list of removal steps.
 
 Run from the servicescope folder:
@@ -17,102 +17,241 @@ import json
 from pathlib import Path
 
 import numpy as np
+import trimesh
+from scipy.ndimage import distance_transform_edt
 
-from core.collide import Body, inset
+from core.collide import inset
+from core.sweep import Maps, _draw, box_pairs, pixel_size, touching
 from core.loader import load_assembly
 from core.contacts import build_contact_graph
 from core.planner import Planner, AXES
 
 DIR_NAME = {v: k for k, v in AXES.items()}
 MESH_TOL_MM = 0.1           # default tessellation tolerance (see loader.to_mesh)
+SNAP_LIP_MM, SNAP_TRAVEL_MM = 1.0, 3.0     # a housing lip no wider than this, passed within this travel, is a snap fit
 PRESS_FIT_MM = 0.5          # overlaps up to this are treated as a tight fit, and reported
-TRAVELS_WITH_HOST = ("adhesive", "soldered")
+TRAVELS_WITH_SCREW = ("nut", "washer")    # come away together with the screw they sit on
+TRAVELS_WITH_HOST = ("adhesive", "soldered", "pressed")
+THREADED = ("screw", "nut", "washer")     # these leave along their own axis
 
 
 def is_screw(part):
-    return part.category == "fastener" and part.bom.get("fastener_type") == "screw"
+    return part.category == "fastener" and part.bom.get("fastener_type") in THREADED
 
 
-def screw_directions(part):
-    """A screw only comes out along its own axis, towards the head (the wider end)."""
-    a = int(np.argmax(part.size))
-    v = part.mesh.vertices
-    c = v[:, a]
+def _perpendicular(u):
+    """Two unit vectors square to u."""
+    a = np.eye(3)[int(np.argmin(np.abs(u)))]
+    e = np.cross(u, a)
+    e /= np.linalg.norm(e)
+    return e, np.cross(u, e)
+
+
+def screw_axis(part):
+    """(unit vector along the screw, [ways out]). It leaves towards its head, the wider end;
+    without a visible head both ways are possible (+1 along the vector, -1 against it)."""
+    v, u = np.asarray(part.mesh.vertices), None
+    cyl = part.geom["surf"]["cyl"] if part.geom else np.empty((0, 10))
+    if len(cyl):                                       # the axis that carries most round surface
+        A = cyl[:, 1:4] @ part.matrix[:3, :3].T
+        A /= np.linalg.norm(A, axis=1, keepdims=True)
+        weight = (np.abs(A @ A.T) > 0.9998) @ cyl[:, 7]
+        u = A[int(np.argmax(weight))]
+        k = int(np.argmax(np.abs(u)))
+        u = np.eye(3)[k] if abs(u[k]) > 0.9998 else u * np.sign(u[k])
+    if u is None:
+        u = np.eye(3)[int(np.argmax(part.size))]
+    c = v @ u
     lo, hi = float(c.min()), float(c.max())
     band = 0.25 * (hi - lo)
-    others = [k for k in range(3) if k != a]
-
-    def radial(mask):
-        pts = v[mask]
-        return max(float(np.ptp(pts[:, k])) for k in others) if len(pts) else 0.0
-
-    r_lo, r_hi = radial(c <= lo + band), radial(c >= hi - band)
-    if abs(r_hi - r_lo) < 0.2:                       # no visible head: allow both ways
-        return [DIR_NAME[(a, 1)], DIR_NAME[(a, -1)]]
-    return [DIR_NAME[(a, 1 if r_hi > r_lo else -1)]]
+    e, f = _perpendicular(u)
+    wide = lambda m: max(float(np.ptp(v[m] @ e)), float(np.ptp(v[m] @ f))) if m.any() else 0.0
+    w_lo, w_hi = wide(c <= lo + band), wide(c >= hi - band)
+    if abs(w_hi - w_lo) < 0.2:
+        return u, [1, -1]
+    return u, [1 if w_hi > w_lo else -1]
 
 
-def build_blocking_matrix(parts, fixed, attached, verbose=True, tol=MESH_TOL_MM, notes=None):
+def _shrunk(parts, e):
+    """inset() of every part; copies of one part are computed once."""
+    memo, out = {}, []
+    for p in parts:
+        if p.geom is None:
+            out.append(inset(p.mesh, e))
+            continue
+        key = id(p.geom)
+        if key not in memo:
+            memo[key] = inset(trimesh.Trimesh(p.geom["verts"], p.geom["faces"], process=False), e)
+        m = trimesh.Trimesh(memo[key].vertices @ p.matrix[:3, :3].T + p.matrix[:3, 3], p.mesh.faces, process=False)
+        out.append(m)
+    return out
+
+
+def build_blocking_matrix(parts, fixed, attached, verbose=True, tol=MESH_TOL_MM, notes=None, carried=None,
+                          tilted=None):
     """matrix[part][direction] = sorted list of parts that block that move.
 
     Curved surfaces are approximated by flat triangles that are off by up to `tol`, so a round
     part in a round hole would seem to collide. The moving part is therefore inset by slightly
-    more than that error. notes (a list) receives every tight-fit assumption that was made."""
-    solid = {p.name: Body(p.mesh) for p in parts}
+    more than that error. notes (a list) receives every tight-fit assumption that was made.
+    carried (a dict) receives all six directions for every part, screws included.
+    tilted (a dict) receives the true direction of screws that are not parallel to X, Y or Z;
+    in the matrix they are listed under the nearest axis."""
+    names, bounds = [p.name for p in parts], np.array([p.bounds for p in parts])
+    movable = [i for i, p in enumerate(parts) if p.name not in fixed and p.name not in attached]
+    if not movable:
+        return {}
+    metal = np.array([p.category == "fastener" for p in parts])
+    raw = [p.mesh for p in parts]
+    small = _shrunk([parts[i] for i in movable], tol + 0.05)
+
+    # parts that really overlap: ignore the part of the move that only pulls them apart
+    near = box_pairs(bounds, 0.0)
+    pos = np.full(len(parts), -1)
+    pos[movable] = np.arange(len(movable))
+    near = np.concatenate([near, near[:, ::-1]])
+    near = near[pos[near[:, 0]] >= 0]
+    hit = touching(small, 0.0, np.stack([pos[near[:, 0]], near[:, 1]], axis=1), raw)
+    overlap = {(movable[a], int(b)) for a, b in hit}
+    tight = [(a, b) for a, b in sorted(overlap) if not metal[a] and not metal[b]]
+    loose, slack = {}, []
+    if tight:                                          # small overlaps are tight fits, not collisions
+        used = sorted({a for a, _ in tight})
+        loose = {a: k for k, a in enumerate(used)}
+        slack = _shrunk([parts[a] for a in used], PRESS_FIT_MM)
+        still = {(used[a], int(b)) for a, b in touching(slack, 0.0, [(loose[a], b) for a, b in tight], raw)}
+        tight = [x for x in tight if x not in still]
+        overlap -= set(tight)
+        if notes is not None:
+            notes += [f"{names[a]} and {names[b]} overlap by up to {PRESS_FIT_MM} mm in the CAD file; "
+                      "treated as a tight fit" for a, b in tight]
+    tight = set(tight)
+
+    full = {names[i]: {d: [] for d in AXES} for i in movable}
+    px = pixel_size(bounds)
+    M = np.array(movable)
+    for ax in range(3):
+        o = [k for k in range(3) if k != ax] + [ax]
+        flat = lambda ms: [(np.asarray(m.vertices)[:, o], np.asarray(m.faces)) for m in ms]
+        still_map, small_map = Maps(flat(raw), px), Maps(flat(small), px)
+        slack_map = Maps(flat(slack), px) if slack else None
+        for sg in (1, -1):
+            d = DIR_NAME[(ax, sg)]
+            a, b = bounds[M][:, None], bounds[None]
+            ahead = b[..., 1, ax] > a[..., 0, ax] + 1e-6 if sg > 0 else b[..., 0, ax] < a[..., 1, ax] - 1e-6
+            for k in o[:2]:                            # not beside the path
+                ahead = ahead & (a[..., 0, k] < b[..., 1, k] - 1e-6) & (b[..., 0, k] < a[..., 1, k] - 1e-6)
+            ahead[np.arange(len(M)), M] = False
+            I, J = np.nonzero(ahead)
+            for table, want in ((small_map, False), (slack_map, True)):
+                if table is None:
+                    continue
+                sel = np.array([((movable[i], j) in tight) == want for i, j in zip(I.tolist(), J.tolist())], bool)
+                if not sel.any():
+                    continue
+                i, j = I[sel], J[sel]
+                long = bounds[M[i], 1, ax] - bounds[M[i], 0, ax] + 0.05
+                start = np.where([(movable[x], y) in overlap for x, y in zip(i.tolist(), j.tolist())], long, 0.0)
+                rows = np.array([loose[movable[x]] for x in i.tolist()]) if want else i
+                for n in np.flatnonzero(table.blocked_by(still_map, np.stack([rows, j], axis=1), start,
+                                                         np.full(len(i), sg))):
+                    full[names[movable[i[n]]]][d].append(names[j[n]])
     matrix = {}
-    movable = [p for p in parts if p.name not in fixed and p.name not in attached]
-    for k, p in enumerate(movable, 1):
-        if verbose:
-            print(f"  [{k}/{len(movable)}] {p.name}", flush=True)
-        body = Body(inset(p.mesh, tol + 0.05))
-        loose = None                       # built only when a real overlap is found
-        use, overlaps = {}, {}             # per other part: which body to move, starts inside it?
-        pb = p.bounds
-        dirs = screw_directions(p) if is_screw(p) else list(AXES)
-        matrix[p.name] = {}
-        for dname in dirs:
-            ax, sg = AXES[dname]
-            others = [i for i in range(3) if i != ax]
-            ext_p = float(pb[1][ax] - pb[0][ax])
-            blockers = []
-            for q in parts:
-                if q.name == p.name:
-                    continue
-                qb = q.bounds
-                # must overlap sideways, otherwise it is never in the way
-                if any(pb[0][i] >= qb[1][i] - 1e-6 or qb[0][i] >= pb[1][i] - 1e-6
-                       for i in others):
-                    continue
-                if sg > 0:
-                    s_lo, s_hi = max(0.0, qb[0][ax] - pb[1][ax]), qb[1][ax] - pb[0][ax]
-                else:
-                    s_lo, s_hi = max(0.0, pb[0][ax] - qb[1][ax]), pb[1][ax] - qb[0][ax]
-                if s_hi <= 1e-6:
-                    continue                                   # q is behind the move
-                if q.name not in use:
-                    use[q.name], overlaps[q.name] = body, body.hits(solid[q.name])
-                    if overlaps[q.name] and p.category != "fastener" and q.category != "fastener":
-                        loose = loose or Body(inset(p.mesh, PRESS_FIT_MM))
-                        if not loose.hits(solid[q.name]):
-                            use[q.name], overlaps[q.name] = loose, False
-                            if notes is not None:
-                                notes.append(f"{p.name} and {q.name} overlap by up to {PRESS_FIT_MM} mm "
-                                             "in the CAD file; treated as a tight fit")
-                # if the parts really overlap (screw in a wall), ignore the part of the move
-                # that is just pulling out of that overlap
-                start = max(s_lo, ext_p + 0.05) if overlaps[q.name] else s_lo
-                if start > s_hi:
-                    continue
-                ext_q = float(qb[1][ax] - qb[0][ax])
-                step = float(np.clip(0.25 * min(ext_p, ext_q), 0.25, 2.0))
-                shift = np.zeros(3)
-                for s in np.arange(start, s_hi + 1e-9, step):
-                    shift[ax] = sg * s
-                    if use[q.name].hits(solid[q.name], shift):
-                        blockers.append(q.name)
-                        break
-            matrix[p.name][dname] = sorted(blockers)
+    for i in movable:
+        p = parts[i]
+        dirs = {d: sorted(b) for d, b in full[p.name].items()}
+        matrix[p.name] = dirs
+        if is_screw(p):
+            u, ways = screw_axis(p)
+            ax = int(np.argmax(np.abs(u)))
+            if abs(u[ax]) == 1:
+                matrix[p.name] = {DIR_NAME[(ax, s)]: dirs[DIR_NAME[(ax, s)]] for s in ways}
+            else:
+                matrix[p.name] = {DIR_NAME[(ax, s)]: _blockers_along(i, parts, small[pos[i]], bounds, u * s, px,
+                                                                     overlap) for s in ways}
+                if tilted is not None:
+                    tilted[p.name] = {DIR_NAME[(ax, s)]: (u * s).round(5).tolist() for s in ways}
+        if carried is not None:
+            carried[p.name] = dirs
     return matrix
+
+
+def _blockers_along(i, parts, body, bounds, u, px, overlap, only=None, lips=None):
+    """Blockers of one part that moves along any unit vector u (only: check just these parts).
+    lips (a dict) receives {blocker: (width of the strip that catches, travel until it is passed)}."""
+    R = np.array([*_perpendicular(u), u])
+    v = np.asarray(body.vertices) @ R.T
+    me = Maps([(v, np.asarray(body.faces))], px)
+    lo, hi = v.min(axis=0), v.max(axis=0)
+    mid, half = bounds.mean(axis=1) @ R.T, (bounds[:, 1] - bounds[:, 0]) / 2 @ np.abs(R).T
+    maybe = np.all(mid[:, :2] - half[:, :2] < hi[:2], axis=1) & np.all(mid[:, :2] + half[:, :2] > lo[:2], axis=1)
+    out, (i0, j0, ni, nj) = [], me.win[0]
+    for j in np.flatnonzero(maybe & (mid[:, 2] + half[:, 2] > lo[2])).tolist():
+        if j == i or (only is not None and j not in only):
+            continue
+        a, b = np.full(ni * nj, np.inf, np.float32), np.full(ni * nj, -np.inf, np.float32)
+        q = parts[j].mesh
+        _draw(np.ascontiguousarray(np.asarray(q.vertices) @ R.T), np.asarray(q.faces, np.int64), px, i0, j0, ni, nj, a, b)
+        start = hi[2] - lo[2] + 0.35 if (i, j) in overlap else 0.0
+        hit = b > me.lo + start
+        if np.any(hit):
+            out.append(parts[j].name)
+            if lips is not None:
+                wide = distance_transform_edt(np.pad(hit.reshape(ni, nj), 1)).max()
+                lips[parts[j].name] = (float(2 * wide - 1) * px, float((b[hit] - me.lo[hit]).max()))
+    return sorted(out)
+
+
+def find_snaps(parts, matrix, tilted=()):
+    """{part: {direction: [housing parts it snaps past]}}. Two housing parts that touch and catch each
+    other only on a strip up to SNAP_LIP_MM wide, over within SNAP_TRAVEL_MM: the lip of a snapped-on
+    lid, which bends out of the way."""
+    P = {p.name: (i, p) for i, p in enumerate(parts) if p.category == "structure"}
+    names = [n for n in matrix if n in P and n not in tilted]
+    pairs = {(a, b) for a in names for bs in matrix[a].values() for b in bs if b in P}
+    if not pairs:
+        return {}
+    bounds = np.array([p.bounds for p in parts])
+    near = lambda a, b: np.all(P[a][1].bounds[0] <= P[b][1].bounds[1] + 0.1) and np.all(P[b][1].bounds[0] <= P[a][1].bounds[1] + 0.1)
+    px, out = pixel_size(bounds), {}
+    for a in sorted({a for a, b in pairs if near(a, b)}):
+        i, p = P[a]
+        body = inset(p.mesh, MESH_TOL_MM + 0.05)
+        for d, blockers in matrix[a].items():
+            catch = [b for b in blockers if b in P and near(a, b)]
+            if not catch:
+                continue
+            ax, sg = AXES[d]
+            lips = {}
+            _blockers_along(i, parts, body, bounds, np.eye(3)[ax] * sg, px, (), [P[b][0] for b in catch], lips)
+            free = [b for b in catch if b in lips and lips[b][0] <= SNAP_LIP_MM and lips[b][1] <= SNAP_TRAVEL_MM]
+            if free:
+                out.setdefault(a, {})[d] = free
+    return out
+
+
+def plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried, plugged):
+    """A removal plan for every target. Only targets that cannot come out otherwise get a second
+    try in which snap-fit lids may be unclipped; those steps say so under "snap"."""
+    planner = Planner(matrix, fixed, attached, locking, centers, carried, plugged)
+    plans = {t: planner.plan(t) for t in targets}
+    failed = [t for t in targets if not plans[t]["ok"]]
+    snaps = find_snaps(parts, matrix) if failed else {}
+    if snaps:
+        loosen = lambda table: {n: ({d: [b for b in bs if b not in snaps[n].get(d, ())] for d, bs in ds.items()}
+                                    if n in snaps else ds) for n, ds in table.items()}
+        planner = Planner(loosen(matrix), fixed, attached, locking, centers, loosen(carried or matrix), plugged)
+        for t in failed:
+            plan, gone = planner.plan(t), set()
+            for s in plan["steps"]:
+                moving = [s["part"], *s.get("unit", [])]
+                gone |= set(moving)
+                snap = sorted({b for m in moving for b in snaps.get(m, {}).get(s["direction"], []) if b not in gone})
+                if snap:
+                    s["snap"] = snap
+            if plan["ok"]:
+                plans[t] = plan
+    return plans
 
 
 def find_attached(parts, G):
@@ -120,6 +259,11 @@ def find_attached(parts, G):
     by_name = {p.name: p for p in parts}
     attached = {}
     for p in parts:
+        if p.bom.get("fastener_type") in TRAVELS_WITH_SCREW:
+            screws = [n for n in G.neighbors(p.name) if by_name[n].bom.get("fastener_type") == "screw"]
+            if screws:
+                attached[p.name] = max(screws, key=lambda n: (by_name[n].volume, n))
+            continue
         if p.bom.get("fastener_type") not in TRAVELS_WITH_HOST:
             continue
         cands = [n for n in G.neighbors(p.name)
@@ -130,11 +274,39 @@ def find_attached(parts, G):
     return attached
 
 
+def pick_base(parts, touching):
+    """The part that stays in place: the biggest one, unless that is a cable, a component or a
+    thin loop that nothing is mounted on; then the structure part with the most parts on it."""
+    box = lambda p: float(np.prod(np.maximum(p.size, 1e-9)))
+    big = max(parts, key=box)
+    if big.category in ("structure", "unknown") and big.volume > 0.02 * box(big) and len(touching[big.name]) >= 3:
+        return big.name
+    frame = [p for p in parts if p.category == "structure" and p.volume > 0.02 * box(p)] or [big]
+    return max(frame, key=lambda p: (len(touching[p.name]), p.volume)).name
+
+
+def stays_with(attached, fixed, parts):
+    """Pressed-in and soldered parts of the fixed base are part of the base."""
+    kind = {p.name: p.bom.get("fastener_type") for p in parts}
+    return set(fixed) | {a for a, h in attached.items() if h in fixed and kind[a] in ("pressed", "soldered")}
+
+
 def find_locking(parts, G):
-    """locking[part] = fasteners that hold it."""
-    fasteners = [n for n, d in G.nodes(data=True) if d["category"] == "fastener"]
-    return {p.name: [f for f in fasteners if p.name in G.nodes[f].get("fastens", [])]
-            for p in parts if p.category != "fastener"}
+    """locking[part] = fasteners that hold it. A nut or washer on a screw counts as that screw."""
+    rides = {a for a, h in find_attached(parts, G).items() if G.nodes[a]["category"] == "fastener"}
+    fasteners = [n for n, d in G.nodes(data=True) if d["category"] == "fastener" and n not in rides]
+    holds = {}
+    for f in fasteners:
+        for q in G.nodes[f].get("fastens", []):
+            holds.setdefault(q, []).append(f)
+    return {p.name: holds.get(p.name, []) for p in parts if p.category != "fastener"}
+
+
+def find_plugged(parts, G):
+    """{part: [cables that touch it]}, fasteners left out."""
+    cables = {p.name for p in parts if p.bom.get("fastener_type") == "cable"}
+    return {p.name: sorted(c for c in G.neighbors(p.name) if c in cables)
+            for p in parts if cables and p.category != "fastener" and p.name not in cables}
 
 
 def print_plan(res):
@@ -172,10 +344,11 @@ if __name__ == "__main__":
     print(f"\nFixed base: {sorted(fixed)}")
     print(f"Attached (leave with their host): {attached}")
     print("\nBuilding blocking matrix (6 directions per part)...")
-    matrix = build_blocking_matrix(parts, fixed, set(attached))
+    carried = {}
+    matrix = build_blocking_matrix(parts, fixed, set(attached), carried=carried)
 
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
-    planner = Planner(matrix, fixed, attached, locking, centers)
+    planner = Planner(matrix, fixed, attached, locking, centers, carried)
 
     components = [p.name for p in parts if p.category == "component"]
     target = args.target or ("BATTERY" if "BATTERY" in by_name else (components[0] if components else None))

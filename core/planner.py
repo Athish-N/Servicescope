@@ -12,131 +12,171 @@ Rules
   2. A part leaves along a direction where all its blockers are already removed.
   3. A direction blocked by the fixed base is impossible.
   4. Among possible directions, the one giving the fewest total steps is chosen.
-  5. Parts that lock each other in (a battery in its holder) come out together as one unit.
+  5. Parts that lock each other in (a battery in its holder) come out together as one unit:
+     the smallest group that can move in one direction without hitting anything that stays.
+
+Method: parts are settled in order of how many steps they need (Knuth's version of Dijkstra's
+shortest path), so every part gets a plan in one pass and large assemblies stay fast.
 """
+import heapq
+
+import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 AXES = {"+X": (0, 1), "-X": (0, -1), "+Y": (1, 1), "-Y": (1, -1),
         "+Z": (2, 1), "-Z": (2, -1)}
-
 # When two directions cost the same number of steps, prefer lifting straight up/down.
 PREFERRED = ["+Z", "-Z", "+X", "-X", "+Y", "-Y"]
-
-
-def _clone(state):
-    return {"gone": set(state["gone"]), "steps": list(state["steps"]), "error": None,
-            "cycle": state["cycle"]}
+MAX_UNIT = 12      # a bigger group is a module, not a part: its members get no plan of their own
 
 
 class Planner:
-    def __init__(self, matrix, fixed, attached, locking, centers):
-        self.matrix = matrix
-        self.fixed = set(fixed)
-        self.host = dict(attached)
-        self.locking = locking
-        self.centers = centers
-        self.units = {}
+    def __init__(self, matrix, fixed, attached, locking, centers, carried=None, plugged=None):
+        """carried: like matrix but with all six directions, for parts that are carried along
+        inside a group (a screw may only leave along its axis, but can ride along anywhere).
+        plugged: {part: [cables that touch it]}. A cable bends out of the way: it never blocks,
+        but it has to be unplugged before the part it is connected to comes off."""
+        self.matrix, self.fixed = matrix, set(fixed)
+        self.host, self.locking, self.centers = dict(attached), locking, centers
+        self.carried = carried or matrix
+        self.plugged = plugged or {}
+        self.cables = {c for cs in self.plugged.values() for c in cs}
         self.with_ = {}
         for a, h in self.host.items():
             self.with_.setdefault(h, []).append(a)
+        self.choice = {}          # part -> (direction, blockers, fasteners, members of its group)
+        self._solve()
+
+    def _blockers(self, table, name, d):
+        """Blockers after mapping attached parts to their host. None = the way is shut for good."""
+        out = {self.host.get(q, q) for q in table[name][d] if q not in self.cables} - {name}
+        return None if any(q in self.fixed or q not in self.matrix for q in out) else out
 
     def effective_blockers(self, name, direction):
-        """Blockers after mapping attached parts to their host."""
-        out = set()
-        for q in self.matrix[name][direction]:
-            t = self.host.get(q, q)
-            if t != name:
-                out.add(t)
-        return out
+        return {self.host.get(q, q) for q in self.matrix[name][direction]} - {name}
 
-    def _remove(self, name, state, stack):
-        if name in state["gone"]:
-            return True
-        if name in self.fixed:
-            state["error"] = f"{name} is the fixed base and cannot be removed"
-            return False
-        if name in stack:
-            state["cycle"] = set(stack[stack.index(name):])
-            state["error"] = "circular dependency: " + " -> ".join(stack + (name,))
-            return False
-        if name not in self.matrix:
-            state["error"] = f"{name} has no removal data"
-            return False
-        stack = stack + (name,)
+    def _solve(self):
+        names = sorted(self.matrix)
+        bit = {n: 1 << i for i, n in enumerate(names)}
+        locks = {n: {f for f in self.locking.get(n, []) if f in self.matrix and f != n} for n in names}
+        stuck = {n for n in names if any(f not in self.matrix for f in self.locking.get(n, []))}
+        reach, waiting, options, heap = {}, {}, [], []      # reach: everything removed so far, as bits
 
-        # 1. fasteners holding this part come off first
-        for f in self.locking.get(name, []):
-            if f not in state["gone"] and not self._remove(f, state, stack):
-                return False
+        def ready(o):
+            n, d, blk = options[o][:3]
+            need = bit[n]
+            for q in blk | locks[n]:
+                need |= reach[q]
+            heapq.heappush(heap, (need.bit_count(), PREFERRED.index(d), n, o, need))
 
-        # 2. try every possible direction, keep the cheapest
-        best, errors = None, []
-        for d in sorted(self.matrix[name], key=PREFERRED.index):
-            blockers = self.effective_blockers(name, d)
-            if blockers & self.fixed:
-                continue
-            trial = _clone(state)
-            ax, sg = AXES[d]
-            todo = sorted(blockers - trial["gone"], key=lambda n: -sg * self.centers[n][ax])
-            ok = True
-            for b in todo:
-                if b not in trial["gone"] and not self._remove(b, trial, stack):
-                    errors.append((trial["error"], trial["cycle"]))
-                    ok = False
-                    break
-            if ok and (best is None or len(trial["steps"]) < best[0]):
-                best = (len(trial["steps"]), d, trial, blockers)
+        for n in names:
+            for d in self.matrix[n]:
+                blk = self._blockers(self.matrix, n, d)
+                if blk is None or n in stuck:
+                    continue
+                o, deps = len(options), blk | locks[n]
+                options.append([n, d, blk, len(deps)])
+                for q in deps:
+                    waiting.setdefault(q, []).append(o)
+                if not deps:
+                    ready(o)
 
-        if best is None:
-            loops = [e for e in errors if e[1]]
-            state["error"], state["cycle"] = (loops or errors or [
-                (f"{name}: every direction is blocked by the fixed base", None)])[0]
-            return False
+        def settle(n, need):
+            reach[n] = need
+            for o in waiting.pop(n, []):
+                options[o][3] -= 1
+                if options[o][3] == 0 and options[o][0] not in reach:
+                    ready(o)
 
-        _, d, trial, blockers = best
-        state["gone"], state["steps"] = trial["gone"], trial["steps"]
-        state["gone"].add(name)
-        state["gone"].update(self.with_.get(name, []))
-        state["steps"].append({
-            "part": name,
-            "direction": d,
-            "with": list(self.with_.get(name, [])),
-            "was_blocked_by": sorted(blockers),
-        })
-        return True
+        while True:
+            while heap:
+                _, _, n, o, need = heapq.heappop(heap)
+                if n not in reach:
+                    self.choice[n] = (options[o][1], options[o][2], locks[n], (n,))
+                    settle(n, need)
+            groups = self._groups([n for n in names if n not in reach], locks, stuck)
+            if not groups:
+                return
+            for d, members in groups:
+                inside = set(members)
+                blk = set().union(*(self._blockers(self.carried, m, d) for m in members)) - inside
+                held = set().union(*(locks[m] for m in members)) - inside
+                need = 0
+                for q in blk | held:
+                    need |= reach[q]
+                for m in members:
+                    need |= bit[m]
+                for m in members:
+                    self.choice[m] = (d, blk, held, members)
+                    reach[m] = need
+                for m in members:
+                    settle(m, need)
 
-    def _merged(self, members, lead):
-        """A planner in which `members` move as one unit called `lead`."""
-        dirs = set.intersection(*(set(self.matrix[m]) for m in members))
-        unit = {d: sorted(set().union(*(self.effective_blockers(m, d) for m in members)) - members)
-                for d in dirs}
-        matrix = {n: v for n, v in self.matrix.items() if n not in members}
-        matrix[lead] = unit
-        locking = dict(self.locking)
-        locking[lead] = sorted(set().union(*(self.locking.get(m, []) for m in members)) - members)
-        host = {a: (lead if h in members else h) for a, h in self.host.items()}
-        host.update({m: lead for m in members if m != lead})
-        p = Planner(matrix, self.fixed, host, locking, self.centers)
-        p.units = {n: set(m) for n, m in self.units.items() if n not in members}
-        p.units[lead] = set().union(*(self.units.get(m, {m}) for m in members))
-        return p
+    def _groups(self, left, locks, stuck):
+        """The smallest sets of parts that can only move together, with their direction."""
+        if not left:
+            return []
+        at, best = {n: i for i, n in enumerate(left)}, []
+        shut = len(left)                                   # extra node: cannot move this way
+        for d in PREFERRED:
+            row, col = [], []
+            for n in left:
+                blk = self._blockers(self.carried, n, d) if d in self.carried[n] and n not in stuck else None
+                to = [shut] if blk is None else [at[q] for q in blk | locks[n] if q in at]
+                row += [at[n]] * len(to)
+                col += to
+            graph = csr_matrix((np.ones(len(row), np.int8), (row, col)), shape=(shut + 1, shut + 1))
+            count, label = connected_components(graph, directed=True, connection="strong")
+            open_end = np.ones(count, bool)                # groups that depend on nothing else
+            r, c = label[np.array(row, int)], label[np.array(col, int)]
+            open_end[r[r != c]] = False
+            open_end[label[shut]] = False
+            size = np.bincount(label, minlength=count)
+            if open_end.any():
+                least = size[open_end].min()
+                best.append((int(least), d, label, np.flatnonzero(open_end & (size == least))))
+        if not best:
+            return []
+        least, d, label, which = min(best, key=lambda x: x[0])
+        return [(d, tuple(left[i] for i in np.flatnonzero(label[:-1] == g))) for g in which]
 
     def plan(self, target):
-        planner = self
-        for _ in range(8):                     # each round merges one more locked group
-            state = {"gone": set(), "steps": [], "error": None, "cycle": None}
-            ok = planner._remove(target, state, ())
-            if ok or not state["cycle"] or len(state["cycle"]) < 2:
-                break
-            group = set(state["cycle"])
-            lead = target if target in group else max(
-                group, key=lambda n: (len(planner.locking.get(n, [])), n))
-            planner = planner._merged(group, lead)
-        steps = []
-        for i, s in enumerate(state["steps"], 1):
-            s = dict(s, n=i)
-            unit = planner.units.get(s["part"], set()) - {s["part"]}
-            if unit:
-                s["unit"] = sorted(unit)       # lifted out together, then separated by hand
-            steps.append(s)
-        return {"target": target, "ok": ok, "steps": steps if ok else [],
-                "error": None if ok else state["error"]}
+        fail = lambda why: {"target": target, "ok": False, "steps": [], "error": why}
+        if target in self.fixed:
+            return fail(f"{target} is the fixed base and cannot be removed")
+        if target not in self.matrix:
+            return fail(f"{target} has no removal data")
+        if target not in self.choice:
+            return fail(f"{target}: every direction is blocked by the fixed base")
+        if len(self.choice[target][3]) > MAX_UNIT:
+            mates = [m for m in self.choice[target][3] if m != target]
+            return fail(f"{target} and {len(mates)} other parts hold each other in place ({', '.join(mates[:3])} ...). "
+                        "If one of them is a cable, mark it as a cable in the part list")
+        steps, done, todo, loose = [], set(), [(target, False)], {target}
+        while todo:                                        # depth first: fasteners, then covering parts
+            n, opened = todo.pop()
+            if n in done:
+                continue
+            d, blk, held, members = self.choice[n]
+            if not opened:
+                ax, sg = AXES[d]
+                # keep the order in which the fasteners are listed for each part
+                screws = [f for m in members for f in self.locking.get(m, []) if f in held]
+                cover = sorted(blk, key=lambda q: (-sg * self.centers[q][ax], q))
+                todo.append((n, True))
+                todo += [(q, False) for q in reversed(list(dict.fromkeys(screws + cover))) if q not in done]
+                continue
+            lead = target if target in members else max(members, key=lambda m: (len(self.locking.get(m, [])), m))
+            rest = sorted(set(members) - {lead})
+            step = {"part": lead, "direction": d, "was_blocked_by": sorted(blk), "n": len(steps) + 1,
+                    "with": [a for m in members for a in self.with_.get(m, [])] + rest}
+            if rest:
+                step["unit"] = rest                        # lifted out together, then separated by hand
+            unplug = [c for m in members for c in self.plugged.get(m, []) if c not in loose]
+            if unplug:
+                step["unplug"] = list(dict.fromkeys(unplug))
+                loose |= set(unplug)
+            steps.append(step)
+            done |= set(members)
+        return {"target": target, "ok": True, "steps": steps, "error": None}

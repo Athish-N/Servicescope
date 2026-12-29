@@ -235,20 +235,20 @@ def _material(m):
 
 
 # ------------------------------------------------------------------ merging
-def merge_rows(infos, feats, housing, groups, group_of, ai, ignore_names):
+def merge_rows(infos, feats, housing, groups, group_of, ai, ignore_names, seen=None):
     rows = []
     gids = list(groups)
     for i in infos:
         name, f = i["name"], feats[i["name"]]
         gid = group_of[name]
-        base = classify_part("part" if ignore_names else name, f, is_largest=(name == housing))
+        base = classify_part("part" if ignore_names else name, f, (seen or {}).get(name))
         a = ai.get(gid)
         row = {"instance": name, "bom_line": 10 * (gids.index(gid) + 1),
                "description": (a["label"] if a else "").title(),
                "category": base["category"], "material": base["material"],
                "fastener_type": base["fastener_type"], "fastener_size": base["fastener_size"],
                "drive": base["drive"], "confidence": base["confidence"],
-               "reason": base["reason"], "source": "rules", "ai_label": a["label"] if a else "",
+               "reason": base["reason"], "source": "rules", "ai_label": a["label"] if a else base["label"],
                "review": ""}
         name_decided = (not ignore_names) and base["confidence"] == "high"
         if name_decided:
@@ -321,7 +321,10 @@ def evaluate(rows, truth_rows):
                 sz_ok += r["fastener_size"] == t["fastener_size"]
     comp_t = {k for k, t in truth.items() if t["category"] == "component"}
     comp_p = {r["instance"] for r in rows if r["category"] == "component"}
-    return {"n": n, "category_accuracy": ok / n if n else float("nan"),
+    # the number that matters for trust: how often is an answer wrong that was NOT marked for review?
+    sure = [r for r in rows if r["instance"] in truth and not r["review"]]
+    right = sum(r["category"] == truth[r["instance"]]["category"] for r in sure)
+    return {"n": n, "accepted": len(sure), "accepted_right": right, "category_accuracy": ok / n if n else float("nan"),
             "fastener_type_accuracy": ft_ok / ft_n if ft_n else float("nan"),
             "fastener_size_accuracy": sz_ok / sz_n if sz_n else float("nan"),
             "component_recall": len(comp_t & comp_p) / len(comp_t) if comp_t else float("nan"),
@@ -333,6 +336,8 @@ def evaluate(rows, truth_rows):
 def print_eval(ev, label):
     pct = lambda x: "n/a" if x != x else f"{100 * x:.1f}%"
     print(f"\nACCURACY against the real BOM ({label}), {ev['n']} parts:")
+    print(f"  accepted unasked    {ev['accepted']} parts, {ev['accepted_right']} right; "
+          f"{ev['n'] - ev['accepted']} parts left for a person to check")
     print(f"  category            {pct(ev['category_accuracy'])}")
     print(f"  fastener type       {pct(ev['fastener_type_accuracy'])}")
     print(f"  fastener size       {pct(ev['fastener_size_accuracy'])}")
@@ -413,7 +418,10 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"Could not read the AI reply ({e}). Falling back to shape rules.")
 
-    rows = merge_rows(infos, feats, housing, groups, group_of, ai, args.ignore_names)
+    from core.classify import facts_of
+    from core.recognise import recognise
+    seen = recognise(facts_of(parts), adjacency or {}, housing)
+    rows = merge_rows(infos, feats, housing, groups, group_of, ai, args.ignore_names, seen)
     out = args.out or str(Path(args.step).with_suffix("")) + "_ai_bom.csv"
     write_rows(rows, out)
 

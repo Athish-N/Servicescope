@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import io
 import json
+import pickle
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,15 +23,18 @@ from pathlib import Path
 import yaml
 
 from core import ai_classify
-from core.clearance import evaluate_clearance, print_report as print_clearance
-from core.contacts import build_contact_graph, graph_to_dict
+from core.clearance import evaluate_clearance, part_data, print_report as print_clearance
+from core.classify import facts_of
+from core.contacts import build_contact_graph, contact_pairs, graph_to_dict
 from core.loader import clean_row, load_assembly
-from core.planner import Planner
 from core.preflight import preflight, print_result
-from core.removal import build_blocking_matrix, find_attached, find_locking
+from core.recognise import recognise
+from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, pick_base, plan_all, stays_with
 from core.scoring import (_read_service, _score, _sha, print_report as print_score, rate_confidence,
                           score_assembly)
-from core.viewer import _mesh_to_lists, build_data, build_html
+from core.timemodel import apply_model
+from core.units import join_units
+from core.viewer import build_data, build_html
 
 
 class PipelineError(Exception):
@@ -46,6 +50,7 @@ def _noop(stage, pct, msg):
 ROOT = Path(__file__).resolve().parent.parent
 RULES = ROOT / "rules" / "rules.yaml"
 LIMITS = ROOT / "rules" / "limits.yaml"
+TIME_MODEL = ROOT / "models" / "time_model.pkl"      # exists only after core.timemodel train
 
 
 @dataclass
@@ -62,6 +67,7 @@ class Prepared:
     notes: list = field(default_factory=list)      # assumptions to report
     ai_error: str = None
     timing: dict = field(default_factory=dict)
+    pairs: list = None         # touching parts, by index
 
 
 def _tick(timing, name, t0):
@@ -89,12 +95,23 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
     t0 = _tick(timing, "load", t0)
 
     progress("classify", 15, "Identifying the parts")
+    hide_names = _names_useless(parts)
+    if not bom_path and not hide_names:
+        parts, units = join_units(parts)
+        if units:
+            report["bom_notes"].append(f"{len(units)} bought-in units are treated as one part each: {_some(list(units))}")
     infos = [{"name": p.name, "verts": p.mesh.vertices, "volume": p.volume,
               "bounds": p.bounds.tolist()} for p in parts]
     feats, housing = ai_classify.analyze_parts(infos)
     groups, group_of = ai_classify.group_parts(infos, feats)
-    hide_names = _names_useless(parts)
-    guess = lambda ai: ai_classify.merge_rows(infos, feats, housing, groups, group_of, ai, hide_names)
+    pairs = contact_pairs(parts, tol)
+    touch = {p.name: [] for p in parts}
+    for a, b in pairs:
+        touch[parts[a].name].append(parts[b].name)
+        touch[parts[b].name].append(parts[a].name)
+    known = {p.name: p.category for p in parts if p.bom and p.category != "unknown"}
+    seen = recognise(facts_of(parts), touch, housing, known)
+    guess = lambda ai: ai_classify.merge_rows(infos, feats, housing, groups, group_of, ai, hide_names, seen)
     guessed, source, ai_error = guess({}), "rules", None
     if ai_response or (use_ai and any(r["review"] for r in guessed)):
         try:
@@ -102,9 +119,8 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
                 raw = Path(ai_response).read_text(encoding="utf-8")
             else:
                 progress("classify", 20, "Asking the AI about unclear parts")
-                G = build_contact_graph(parts, tol=tol)
                 ai_classify.describe_groups(infos, feats, housing, groups, group_of,
-                                            {n: list(G.neighbors(n)) for n in G})
+                                            touch)
                 raw = ai_classify.call_claude(*ai_classify.build_prompt(groups, len(infos), True, not hide_names))
                 (out / "ai_reply.json").write_text(raw, encoding="utf-8")
             guessed, source = guess(ai_classify.parse_response(raw)), "rules + AI"
@@ -113,6 +129,10 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
 
     rows = []
     for p, g in zip(parts, guessed):
+        if p.hint:
+            g.update(category=p.hint["category"], material=p.hint["material"], ai_label=p.hint["label"],
+                     reason=p.hint["reason"], fastener_type="", fastener_size="", drive="", confidence="high",
+                     source="assembly", review="")
         if p.bom and p.category != "unknown":
             rows.append({**{k: "" for k in ai_classify.OUT_COLUMNS}, **p.bom, "instance": p.name,
                          "bom_line": p.bom.get("bom_line", ""), "confidence": "high",
@@ -124,11 +144,12 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
     for p, r in zip(parts, rows):
         p.bom = r
     bom_file = f"{step_path.stem}_bom.csv"
+    housing = pick_base(parts, touch)
     ai_classify.write_rows(rows, out / bom_file)
     _tick(timing, "classify", t0)
     return Prepared(step_path, parts, rows, {g: v["members"] for g, v in groups.items()}, housing,
                     report["note"], "bom" if bom_path else source, bom_file,
-                    list(report["bom_notes"]), ai_error, timing)
+                    list(report["bom_notes"]), ai_error, timing, pairs)
 
 
 def apply_edits(prep, edits, out_dir):
@@ -176,7 +197,7 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
         return summary
 
     progress("contacts", 30, "Finding which parts touch")
-    G = build_contact_graph(parts, tol=tol)
+    G = build_contact_graph(parts, tol=tol, pairs=prep.pairs)
     contacts_json = graph_to_dict(G, tol)
     t0 = _tick(timing, "contacts", t0)
 
@@ -184,47 +205,69 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     fixed_set = {fixed or prep.housing}
     if not fixed_set <= {p.name for p in parts}:
         raise PipelineError("removal", f"fixed part {sorted(fixed_set)} was not found in the file")
-    attached = {a: h for a, h in find_attached(parts, G).items() if h not in fixed_set}
-    fits = []
-    matrix = build_blocking_matrix(parts, fixed_set, set(attached), verbose=False, tol=tol, notes=fits)
+    attached = find_attached(parts, G)
+    base_set = stays_with(attached, fixed_set, parts)          # with everything pressed into it
+    attached = {a: h for a, h in attached.items() if h not in fixed_set}
+    fits, carried, tilted = [], {}, {}
+    matrix = build_blocking_matrix(parts, base_set, set(attached), verbose=False, tol=tol, notes=fits,
+                                   carried=carried, tilted=tilted)
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
-    planner = Planner(matrix, fixed_set, attached, find_locking(parts, G), centers)
-    components = [p.name for p in parts if p.category == "component" and p.name not in fixed_set]
-    plans = {c: planner.plan(c) for c in components}
+    components = [p.name for p in parts if p.category == "component" and p.name not in base_set]
+    plans = plan_all(components, parts, matrix, base_set, attached, find_locking(parts, G), centers, carried,
+                     find_plugged(parts, G))
     removal_json = {"fixed": sorted(fixed_set), "attached": attached, "matrix": matrix, "plans": plans,
-                    "tight_fits": fits}
+                    "tight_fits": fits, "tilted": tilted}
     t0 = _tick(timing, "removal", t0)
 
     progress("clearance", 70, "Checking screwdriver and hand room")
-    pdata = {p.name: {"verts": p.mesh.vertices, "faces": p.mesh.faces, "category": p.category,
-                      "bom": p.bom} for p in parts}
-    clearance = evaluate_clearance(pdata, removal_json, rules)
+    clearance = evaluate_clearance(part_data(parts), removal_json, rules)
     t0 = _tick(timing, "clearance", t0)
 
     progress("scoring", 80, "Scoring")
     info = {p.name: {"category": p.category, "bom": p.bom, "bounds": p.bounds.tolist()} for p in parts}
     meta = {"step_file": step_path.name, "step_sha256": _sha(step_path), "bom_file": prep.bom_file,
             "rules_file": Path(rules_path).name, "rules_sha256": _sha(rules_path)}
-    rep = score_assembly(info, plans, contacts_json, rules, sorted(fixed_set), attached, meta,
-                         _read_service(service_path), clearance["fasteners"])
+    service = _read_service(service_path)
+    score = lambda time_fix=None: score_assembly(info, plans, contacts_json, rules, sorted(fixed_set), attached,
+                                                 meta, service, clearance["fasteners"], time_fix)
+    rep = score()
+    assumed = list(prep.notes)                         # a copy: the file can be analysed again after edits
+    if TIME_MODEL.is_file():
+        bundle = pickle.loads(TIME_MODEL.read_bytes())
+        rep = score(apply_model(rep, bundle))
+        assumed.append(f"repair times are corrected with {bundle['report']['items_train']} timed repairs")
+    if service:
+        used_rec = [n for n, p in rep["parts"].items() if "service" in p["metrics"].get("time_source", "")]
+        assumed.append(f"repair time of {_some(used_rec)} comes from service records" if used_rec else
+                       "the service records were not used: no component has enough records under its CAD name")
     used = {s["part"] for pl in plans.values() for s in pl["steps"]}
     guessed_drive = sum("ASSUMED" in (p.bom.get("reason") or "") for p in parts if p.name in used)
     if guessed_drive:
-        prep.notes.append(f"the CAD file does not say which screwdriver {guessed_drive} screws need; "
+        assumed.append(f"the CAD file does not say which screwdriver {guessed_drive} screws need; "
                           "Phillips is assumed")
+    counts = [len(pl["steps"]) for pl in plans.values() if pl["ok"]]
+    limit = rules["step_count"]["full_scale_steps"]
+    long_way = sum(n > limit for n in counts) > 0.25 * max(len(counts), 1)
+    if long_way:
+        assumed.append(f"{sum(n > limit for n in counts)} components need more than {limit} steps. Parts are only moved in "
+                       "straight lines here; by tilting parts or lifting out whole modules a technician may need fewer")
+    snapped = sorted({s["part"] for pl in plans.values() for s in pl["steps"] if s.get("snap")})
+    if snapped:
+        assumed.append(f"{_some(snapped)} can only come off by unclipping: a lip up to 1 mm wide holds it, "
+                       "which is taken to be a snap fit")
     fit_notes = [n for n in fits if any(n.startswith(u + " and ") for u in used)]
+    if len(fit_notes) > 3:                             # the full list is in the removal file
+        fit_notes = [f"{len(fit_notes)} pairs of parts overlap by up to 0.5 mm in the CAD file; treated as tight fits"]
     warned = [c for c in pre["checks"] if c["level"] == "warn"]      # speed warnings do not matter here
     rep["confidence"] = rate_confidence(rep, rules, [c["message"] for c in warned if c["id"] not in ("part_count", "detail")],
-                                        unsure, len(parts), prep.notes + fit_notes,
-                                        any(c["id"] == "fasteners" for c in warned))
+                                        unsure, len(parts), assumed + fit_notes,
+                                        long_way or any(c["id"] == "fasteners" for c in warned))
     rep["preflight"], rep["classification"] = pre, summary["classification"]
     t0 = _tick(timing, "scoring", t0)
 
     progress("viewer", 90, "Building the 3D view")
-    plist = []
-    for p in parts:
-        v, f = _mesh_to_lists(p.mesh)
-        plist.append({"name": p.name, "category": p.category, "bom": p.bom, "v": v, "f": f})
+    plist = [{"name": p.name, "category": p.category, "bom": p.bom, "mesh": p.mesh, "geom": p.geom,
+              "matrix": p.matrix} for p in parts]
     html = build_html(build_data(plist, removal_json, rep, clearance))
     (out / f"{base}_viewer.html").write_text(html, encoding="utf-8")
     for name, obj in ((f"{base}_score.json", rep), (f"{base}_removal.json", removal_json),
@@ -243,9 +286,10 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
         confidence=rep["confidence"],
         components=[{"name": n, "status": p["status"], "reason": p["reason"], "score": p["final_score"],
                      "band": p["band"], "steps": p["metrics"].get("n_steps"),
-                     "minutes": p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"],
+                     "minutes": p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"],
                      "justification": p["justification"], "recommendations": p["recommendations"][:3],
-                     "sequence": [{"part": s["part"], "direction": s["direction"]} for s in p["steps"]]}
+                     "sequence": [{"part": s["part"], "direction": s["direction"],
+                                   **{k: s[k] for k in ("unplug", "snap") if s.get(k)}} for s in p["steps"]]}
                     for n, p in rep["parts"].items()],
         clearance=clearance["summary"])
     summary["files"].update(viewer=f"{base}_viewer.html", score=f"{base}_score.json",
@@ -269,6 +313,10 @@ def run_pipeline(step_path, out_dir, bom_path=None, fixed=None, ai_response=None
         return summary
     prep = prepare(step_path, out_dir, bom_path, use_ai, ai_response, progress, tol)
     return analyse(prep, out_dir, fixed, service_path, progress=progress, tol=tol)
+
+
+def _some(names, n=4):
+    return ", ".join(names[:n]) + (f" and {len(names) - n} more" if len(names) > n else "")
 
 
 def _names_useless(parts):

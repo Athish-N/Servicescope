@@ -11,9 +11,9 @@ import cadquery as cq
 
 from core.contacts import build_contact_graph
 from core.dashboard import build_dashboard
-from core.loader import load_assembly
 from core.pipeline import run_pipeline
 from core.removal import find_attached, find_locking
+from core.units import load_for_bom
 
 ap = argparse.ArgumentParser(description="Apply the top auto-fix")
 ap.add_argument("step")
@@ -28,7 +28,7 @@ if not fixes:
     raise SystemExit("No fix to apply.")
 fix = fixes[0]
 
-parts, _ = load_assembly(args.step, args.bom, tol=0.1)
+parts = load_for_bom(args.step, args.bom, shapes=True)
 G = build_contact_graph(parts, tol=0.1)
 moving = {fix["move"], *find_locking(parts, G).get(fix["move"], [])}
 moving |= {a for a, h in find_attached(parts, G).items() if h == fix["move"]}

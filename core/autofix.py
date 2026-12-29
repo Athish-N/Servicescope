@@ -6,6 +6,7 @@ Auto-fix: try moving each blocking part, re-run the analysis, rank the moves by 
 import argparse
 import copy
 import json
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -14,13 +15,13 @@ import yaml
 
 from core import ai_classify
 from core.collide import inset
-from core.clearance import evaluate_clearance
+from core.clearance import evaluate_clearance, part_data
 from core.contacts import build_contact_graph, graph_to_dict
-from core.loader import load_assembly
-from core.planner import Planner
-from core.removal import build_blocking_matrix, find_attached, find_locking
+from core.units import load_for_bom
+from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, plan_all, stays_with
 from core.scoring import score_assembly
 
+MAX_TRIES = 60     # full re-analyses; the parts that block most components are tried first
 MARGIN_MM = 2.0   # gap left between the moved part and the part it was covering
 
 
@@ -28,16 +29,17 @@ def analyse(parts, rules, fixed):
     """Same stages as the pipeline, on parts already in memory."""
     G = build_contact_graph(parts, tol=0.1)
     contacts = graph_to_dict(G, 0.1)
-    attached = {a: h for a, h in find_attached(parts, G).items() if h not in fixed}
+    attached = find_attached(parts, G)
+    base = stays_with(attached, fixed, parts)
+    attached = {a: h for a, h in attached.items() if h not in fixed}
     locking = find_locking(parts, G)
-    matrix = build_blocking_matrix(parts, fixed, set(attached), verbose=False)
+    carried = {}
+    matrix = build_blocking_matrix(parts, base, set(attached), verbose=False, carried=carried)
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
-    planner = Planner(matrix, fixed, attached, locking, centers)
-    plans = {p.name: planner.plan(p.name) for p in parts if p.category == "component"}
-    pdata = {p.name: {"verts": p.mesh.vertices, "faces": p.mesh.faces,
-                      "category": p.category, "bom": p.bom} for p in parts}
+    plans = plan_all([p.name for p in parts if p.category == "component"], parts, matrix, base, attached, locking,
+                     centers, carried, find_plugged(parts, G))
     removal = {"fixed": sorted(fixed), "attached": attached, "matrix": matrix, "plans": plans}
-    clear = evaluate_clearance(pdata, removal, rules)
+    clear = evaluate_clearance(part_data(parts), removal, rules)
     info = {p.name: {"category": p.category, "bom": p.bom, "bounds": p.bounds.tolist()}
             for p in parts}
     rep = score_assembly(info, plans, contacts, rules, sorted(fixed), attached, {}, {},
@@ -64,7 +66,7 @@ def shifted(parts, moving, axis, dist):
     for p in parts:
         if p.name in moving:
             q = copy.copy(p)
-            q.mesh = p.mesh.copy()
+            q.mesh, q.geom = p.mesh.copy(), None          # no longer where the file put it
             move = np.zeros(3)
             move[axis] = dist
             q.mesh.apply_translation(move)
@@ -77,7 +79,7 @@ def shifted(parts, moving, axis, dist):
 def find_fixes(parts, rules, fixed):
     base, plans, locking, attached = analyse(parts, rules, fixed)
     base_scored = {n for n, r in base["parts"].items() if r["final_score"] is not None}
-    if not base_scored:
+    if base["product"]["final_score"] is None:
         return base, []
     by_name = {p.name: p for p in parts}
     housing = [by_name[n] for n in fixed]
@@ -90,15 +92,18 @@ def find_fixes(parts, rules, fixed):
         for step in plan["steps"]:
             b = step["part"]
             if b != target and by_name[b].category != "fastener" and b not in fixed:
-                pairs.append((b, target))
+                pairs.append((b, target, step["direction"][1]))
+    often = Counter(b for b, _, _ in pairs)
+    pairs.sort(key=lambda p: -often[p[0]])
+    tries = 0
 
     results, tried = [], set()
-    for blocker, target in pairs:
+    for blocker, target, way in pairs:
         moving = {blocker, *locking.get(blocker, [])}
         moving |= {a for a, h in attached.items() if h == blocker}
         before = overlaps(parts, moving)
         b, t = by_name[blocker].bounds, by_name[target].bounds
-        for axis in (0, 1):
+        for axis in [k for k in range(3) if "XYZ"[k] != way]:         # aside, not along the way out
             for dist in (t[1][axis] - b[0][axis] + MARGIN_MM,     # move to the + side
                          t[0][axis] - b[1][axis] - MARGIN_MM):    # move to the - side
                 dist = round(float(dist), 1)
@@ -112,6 +117,9 @@ def find_fixes(parts, rules, fixed):
                 after = overlaps(new, moving)
                 if any(after[n] - before[n] for n in moving):
                     continue                                       # hits something new
+                tries += 1
+                if tries > MAX_TRIES:
+                    break
                 rep, _, new_locking, _ = analyse(new, rules, fixed)
                 if len(new_locking.get(blocker, [])) != len(locking.get(blocker, [])):
                     continue                                       # lost a screw
@@ -129,11 +137,11 @@ def find_fixes(parts, rules, fixed):
                             "score": [old["final_score"], r["final_score"]],
                             "minutes": [old["metrics"].get("estimated_repair_min"),
                                         r["metrics"].get("estimated_repair_min")]}
-                results.append({"move": blocker, "axis": "XY"[axis], "mm": dist,
+                results.append({"move": blocker, "axis": "XYZ"[axis], "mm": dist,
                                 "gain": round(gain, 1),
                                 "product_score": rep["product"]["final_score"],
                                 "changes": changes})
-                print(f"  found: {blocker} {'XY'[axis]} {dist:+} mm -> +{gain:.1f}", flush=True)
+                print(f"  found: {blocker} {'XYZ'[axis]} {dist:+} mm -> +{gain:.1f}", flush=True)
     results.sort(key=lambda r: (-r["gain"], abs(r["mm"])))
     return base, results
 
@@ -147,7 +155,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     rules = yaml.safe_load(Path("rules/rules.yaml").read_text(encoding="utf-8"))
-    parts, _ = load_assembly(args.step, args.bom, tol=0.1)
+    parts = load_for_bom(args.step, args.bom)
     infos = [{"name": p.name, "verts": p.mesh.vertices, "volume": p.volume,
               "bounds": p.bounds.tolist()} for p in parts]
     _, housing = ai_classify.analyze_parts(infos)

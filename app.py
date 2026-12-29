@@ -14,17 +14,20 @@ import threading
 import traceback
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory
 from werkzeug.utils import secure_filename
 
 from core import pipeline
+from core.dashboard import build_dashboard
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT / "runs"
 RUNS.mkdir(exist_ok=True)
 LIMITS = yaml.safe_load(pipeline.LIMITS.read_text(encoding="utf-8"))
+SERVICE, PARTNER = "service_records.csv", "compare_with.txt"
 KEEP_LOADED = 4                 # assemblies kept in memory so the part list can be edited again
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024
@@ -34,6 +37,7 @@ JOBS = {}
 TYPES = {
     "component": ("Component to score", {"category": "component", "fastener_type": ""}),
     "battery": ("Lithium battery", {"category": "component", "fastener_type": "", "material": "Li-ion"}),
+    "cable": ("Cable to score", {"category": "component", "fastener_type": "cable"}),
     "structure": ("Housing or bracket", {"category": "structure", "fastener_type": ""}),
     "screw": ("Screw", {"category": "fastener", "fastener_type": "screw"}),
     "clip": ("Clip", {"category": "fastener", "fastener_type": "clip"}),
@@ -48,6 +52,8 @@ TYPES = {
 def _type_of(row):
     cat, ft = row.get("category") or "unknown", row.get("fastener_type") or ""
     if cat == "component":
+        if ft == "cable":
+            return ft
         return "battery" if row.get("material") == "Li-ion" else "component"
     if ft in TYPES and TYPES[ft][1]["category"] == cat:
         return ft
@@ -84,9 +90,27 @@ def _score(job_id, fixed=None):
     job, folder = JOBS[job_id], _folder(job_id)
 
     def work(progress):
-        summary = pipeline.analyse(job["prep"], folder, fixed=fixed, progress=progress)
+        summary = pipeline.analyse(job["prep"], folder, fixed=fixed, progress=progress,
+                                   service_path=folder / SERVICE if (folder / SERVICE).is_file() else None)
         job.update(state="done", pct=100, summary=summary)
     _start(job_id, work)
+
+
+def _finished(job_id):
+    """The summary of a scored run, or None."""
+    if not re.fullmatch(r"[0-9a-f]{10}", job_id):
+        return None
+    saved = RUNS / job_id / "summary.json"
+    s = json.loads(saved.read_text(encoding="utf-8")) if saved.is_file() else {}
+    return s if s.get("status") == "done" and s["product"]["final_score"] is not None else None
+
+
+def _partner(job_id):
+    """The earlier version this run is compared with: {id, name, score} or None."""
+    f = _folder(job_id) / PARTNER
+    other = f.read_text(encoding="utf-8") if f.is_file() else ""
+    s = _finished(other)
+    return {"id": other, "name": s["input"], "score": s["product"]["final_score"]} if s else None
 
 
 def _forget_old():
@@ -98,7 +122,10 @@ def _forget_old():
 
 @app.get("/")
 def index():
-    return render_template("index.html", limits=LIMITS["parts"], error=None)
+    against = request.args.get("against", "")
+    first = _finished(against)
+    return render_template("index.html", limits=LIMITS["parts"], error=None, against=against if first else "",
+                           first=first)
 
 
 @app.post("/run")
@@ -118,6 +145,10 @@ def run():
     if request.files.get("bom") and request.files["bom"].filename:
         bom = folder / "uploaded_bom.csv"
         request.files["bom"].save(bom)
+    if request.files.get("service") and request.files["service"].filename:
+        request.files["service"].save(folder / SERVICE)
+    if _finished(request.form.get("against", "")):
+        (folder / PARTNER).write_text(request.form["against"], encoding="utf-8")
     use_ai = bool(request.form.get("ai"))
     job = JOBS[job_id] = {"state": "running", "pct": 1, "message": "Starting", "name": step.name}
 
@@ -148,9 +179,10 @@ def status(job_id):
         if not saved.is_file():
             return jsonify(state="error", error="This run was interrupted. Upload the file again.")
         summary = json.loads(saved.read_text(encoding="utf-8"))
-        return jsonify(state="done", name=summary["input"], summary=summary, editable=False)
+        return jsonify(state="done", name=summary["input"], summary=summary, editable=False,
+                       partner=_partner(job_id))
     shown = {k: v for k, v in job.items() if k != "prep"}
-    return jsonify({**shown, "editable": bool(job.get("prep"))})
+    return jsonify({**shown, "editable": bool(job.get("prep")), "partner": _partner(job_id)})
 
 
 @app.get("/parts/<job_id>")
@@ -195,6 +227,16 @@ def confirm(job_id):
 @app.get("/files/<job_id>/<path:name>")
 def files(job_id, name):
     return send_from_directory(_folder(job_id), name)
+
+
+@app.get("/compare/<job_a>/<job_b>")
+def compare(job_a, job_b):
+    """Two scored versions side by side."""
+    runs = [(j, _finished(j)) for j in (job_a, job_b)]
+    if not all(s for _, s in runs):
+        abort(404)
+    reports = [json.loads((_folder(j) / s["files"]["score"]).read_text(encoding="utf-8")) for j, s in runs]
+    return build_dashboard(*reports, *(f"/files/{j}/{quote(s['files']['viewer'])}" for j, s in runs))
 
 
 @app.get("/fix/<job_id>")

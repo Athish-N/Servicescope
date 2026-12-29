@@ -1,4 +1,5 @@
 """The web page flow, and the AI request against a local stand-in for the API."""
+import io
 import json
 import threading
 import time
@@ -49,6 +50,28 @@ def test_review_then_score(client):
 def test_supplied_bom_goes_straight_to_the_score(client):
     s = wait(client, upload(client, "assemblies/output/appliance_revB.step", "assemblies/output/bom_revB.csv"))
     assert s["state"] == "done" and s["summary"]["confidence"]["level"] == "High"
+
+
+def test_two_versions_are_compared(client):
+    out = "assemblies/output/"
+    a = upload(client, out + "appliance_revA.step", out + "bom_revA.csv")
+    assert wait(client, a)["partner"] is None
+    b = upload(client, out + "appliance_revB.step", out + "bom_revB.csv", against=a)
+    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(67.8)}
+    page = client.get(f"/compare/{a}/{b}")
+    assert page.status_code == 200 and "67.8" in page.text and "74.7" in page.text
+    assert client.get(f"/compare/{a}/0000000000").status_code == 404
+
+
+def test_service_records_change_the_repair_time(client):
+    out = "assemblies/output/"
+    rows = b"part,minutes\nFAN,20\nFAN,21\nFAN,25\nPCB,3\n"
+    s = wait(client, upload(client, out + "appliance_revB.step", out + "bom_revB.csv",
+                            service=(io.BytesIO(rows), "records.csv")))["summary"]
+    parts = {c["name"]: c for c in s["components"]}
+    assert parts["FAN"]["minutes"] == 21                       # median of three records
+    assert parts["PCB"]["minutes"] != 3                        # one record is not enough
+    assert any("service records" in r for r in s["confidence"]["reasons"])
 
 
 def test_auto_fix_improves_revision_a(client):

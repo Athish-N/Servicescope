@@ -28,19 +28,20 @@ async function showParts() {
   const options = t => Object.entries(TYPES).map(([k, v]) =>
     `<option value="${k}"${k === t ? ' selected' : ''}>${esc(v)}</option>`).join('');
   const name = l => esc(l.parts.slice(0, 3).join(', ')) + (l.parts.length > 3 ? ` and ${l.parts.length - 3} more` : '');
-  const rows = ls => `<div class="scroll"><table><tr><th>Part</th><th>Size (mm)</th><th style="min-width:180px">Type</th><th>Why</th></tr>` +
+  const rows = (ls, ask) => `<div class="scroll"><table><tr><th>Part</th><th>Size (mm)</th><th style="min-width:180px">Type</th>${ask ? '<th>Correct</th>' : ''}<th>Why</th></tr>` +
     ls.map(l => `<tr><td>${name(l)}${l.label ? `<br><span class="mute">${esc(l.label)}</span>` : ''}</td>
       <td>${l.size.join(' x ')}</td>
       <td><select data-line="${d.lines.indexOf(l)}" aria-label="Type of ${name(l)}">${options(l.type)}</select></td>
+      ${ask ? `<td><input type="checkbox" data-ok="${d.lines.indexOf(l)}" aria-label="${name(l)} is correct"></td>` : ''}
       <td class="mute">${esc(l.reason)}</td></tr>`).join('') + '</table></div>';
   const unsure = d.lines.filter(l => l.unsure), sure = d.lines.filter(l => !l.unsure);
   const nUnsure = unsure.reduce((n, l) => n + l.parts.length, 0);
   view.innerHTML = `
     ${d.ai_error ? `<div class="card fair">AI was not used: ${esc(d.ai_error)}.</div>` : ''}
     <div class="card"><h2>Check the parts</h2>
-      <p class="mute">${nUnsure ? `${plural(nUnsure, 'part')} could not be identified with certainty. Only components get a score.`
+      <p class="mute">${nUnsure ? `${plural(nUnsure, 'part')} could not be identified with certainty. Choose the type, or tick it if the suggestion is right. Unticked suggestions are used but lower the confidence.`
                                 : 'Only components get a score.'}</p>
-      ${unsure.length ? rows(unsure) : ''}
+      ${unsure.length ? rows(unsure, true) : ''}
       <details${unsure.length ? '' : ' open'}><summary><b>Identified parts (${sure.reduce((n, l) => n + l.parts.length, 0)})</b></summary>${rows(sure)}</details>
       <label for="fixed">Base that stays in place</label>
       <select id="fixed">${d.names.map(n => `<option${n === d.fixed ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
@@ -50,7 +51,8 @@ async function showParts() {
     const types = {};
     view.querySelectorAll('select[data-line]').forEach(s => {
       const l = d.lines[+s.dataset.line];
-      if (l.unsure || s.value !== l.type) l.parts.forEach(p => types[p] = s.value);
+      const ok = view.querySelector(`[data-ok="${s.dataset.line}"]`);
+      if (s.value !== l.type || (ok && ok.checked)) l.parts.forEach(p => types[p] = s.value);
     });
     const r = await fetch('/confirm/' + ID, {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({types, fixed: document.getElementById('fixed').value})});
@@ -73,7 +75,7 @@ function component(c) {
       ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
         ${lost.map(l => `<tr><td style="white-space:nowrap">${esc(label(l.criterion))}</td><td class="n">${l.lost}</td><td>${esc(l.why)}</td><td><code>${esc(l.formula)}</code></td></tr>`).join('')}</table></div>` : ''}
       ${c.recommendations.length ? `<h2 style="margin-top:14px">Improvements</h2><ul>${c.recommendations.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
-      <h2 style="margin-top:14px">Removal order</h2><p class="mute">${c.sequence.map(s => esc(s.part) + ' ' + esc(s.direction)).join(' &rarr; ')}</p>
+      <h2 style="margin-top:14px">Removal order</h2><p class="mute">${c.sequence.map(s => esc(s.part) + ' ' + esc(s.direction) + (s.snap ? ' (unclip)' : '') + (s.unplug ? ' (unplug ' + s.unplug.map(esc).join(', ') + ')' : '')).join(' &rarr; ')}</p>
     </div></details>`;
 }
 
@@ -90,12 +92,14 @@ function showResult(j) {
     const p = s.product, c = s.confidence;
     view.innerHTML = `<div class="card">
         <div class="mute">Serviceability</div>
-        ${p.final_score === null ? '<div class="big">No score</div>'
+        ${p.final_score === null ? `<div class="big">No score</div><div>Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.</div>`
           : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}.</div>`}
         ${p.gate_triggered_on.length ? `<p class="bad">Safety rule broken: ${esc(p.gate_triggered_on.join(', '))}</p>` : ''}
         <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
-          ${edit}${s.fixed ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="${base + encodeURIComponent(f.report)}">Full report</a>
-          <a class="btn plain" href="${base + encodeURIComponent(f.bom)}">Parts list</a></div></div>
+          ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="${base + encodeURIComponent(f.report)}">Full report</a>
+          <a class="btn plain" href="${base + encodeURIComponent(f.bom)}">Parts list</a>
+          ${p.final_score === null ? '' : j.partner ? `<a class="btn" target="_blank" href="/compare/${j.partner.id}/${ID}">Compare with ${esc(j.partner.name)} (${j.partner.score})</a>`
+            : `<a class="btn plain" href="/?against=${ID}">Compare with another version</a>`}</div></div>
       <div class="card"><h2>Analysis confidence: ${esc(c.level)}</h2>
         ${c.reasons.length ? `<ul>${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
         <p class="mute" style="margin-top:8px">Times and weights are rule-based estimates, not yet checked against real repairs.</p></div>

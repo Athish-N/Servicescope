@@ -1,16 +1,19 @@
 """
 ServiceScope - controlled test assembly generator.
 
-Builds a small appliance (38 parts) in two design revisions and exports each as:
-  appliance_revA.step / appliance_revB.step   (assembly with named parts)
-  bom_revA.csv / bom_revB.csv                 (one row per part instance)
-  ground_truth_revA.json / ..._revB.json      (hand-derived blockers for validation)
+Builds a small appliance (38 parts) in three design revisions and exports each as:
+  appliance_revA.step, _revB, _revC           (assembly with named parts)
+  bom_revA.csv ...                            (one row per part instance)
+  ground_truth_revA.json ...                  (hand-derived answers for validation)
 
 Design intent
   Rev A: the battery is buried. A PCB sits directly above the battery bracket,
          so the bracket screws are hidden under the PCB.
   Rev B: the PCB is moved sideways (clear of the bracket), so the bracket screws
          and battery are reachable from the top once the cover is off.
+  Rev C: rev B with two bad spots for the tools. A rib stands 4.2 mm from the axis of
+         FAN_SCREW_3 (the driver only just fits) and a tall duct stands 6 mm from the axis
+         of FAN_SCREW_4 (no room for the hand).
 
 Units: mm. Z is up. Base floor top is z = 3, base rim is z = 45.
 
@@ -72,7 +75,12 @@ def build(rev):
     gasket = box(166, 96, 1, 0, 0, 45).cut(box(160, 90, 1, 0, 0, 45))
     add("GASKET", gasket, "11", "Cover gasket", "structure", "Silicone")
 
-    add("COVER", box(166, 96, 3, 0, 0, 46), "12", "Top cover", "structure", "ABS")
+    cover = box(166, 96, 3, 0, 0, 46)
+    if rev == "C":
+        cover = cover.cut(box(7, 13, 3, 77, 16, 46))
+        add("DUCT", box(6, 12, 117, 77, 16, 3), "14", "Air duct", "structure", "ABS")
+        add("RIB", box(7.8, 10, 41, 76.1, -16, 3), "15", "Stiffening rib", "structure", "ABS")
+    add("COVER", cover, "12", "Top cover", "structure", "ABS")
     add("LABEL", box(30, 20, 0.2, 0, 0, 49), "13", "Rating label", "other",
         "Paper", "adhesive")
 
@@ -154,6 +162,12 @@ GROUND_TRUTH = {
         "hidden_reason": "PCB moved out of the battery zone",
     },
 }
+# Rev C: worked out by hand for a PH1 driver (4.5 mm shaft, 75 mm long) and a hand of 20 mm radius
+GROUND_TRUTH["C"] = {
+    **GROUND_TRUTH["B"],
+    "tight_driver": {"FAN_SCREW_3": {"near": "RIB", "gap_mm": 1.95}},       # 4.2 - 4.5 / 2
+    "no_room_for_hand": {"FAN_SCREW_4": {"near": "DUCT", "gap_mm": -14.0}},  # 6 - 20
+}
 
 
 def export(rev, out_dir):
@@ -188,5 +202,5 @@ if __name__ == "__main__":
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for r in ("A", "B"):
+    for r in ("A", "B", "C"):
         export(r, out)

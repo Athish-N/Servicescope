@@ -2,7 +2,7 @@
 # Every criterion gives a 0-100 score (100 = easiest to service).
 # Final part score = sum(weight x criterion score), then the safety gate is applied.
 
-version: "0.2"
+version: "0.3"
 description: "Baseline rule set for a small appliance (controlled test assembly)"
 
 criteria_weights:          # must add up to 1.0
@@ -33,10 +33,13 @@ replaceability:
 
 repair_time:                        # rule-based estimate, minutes
   setup_min: 2.0
-  per_fastener_min: {screw: 0.5, clip: 0.3}
+  per_fastener_min: {screw: 0.5, clip: 0.3, nut: 0.2, washer: 0.05}   # nut, washer: on top of their screw
   default_fastener_min: 0.4
   part_lift_min: 0.4
   adhesive_peel_min: 0.5
+  unclip_min: 0.3                  # one snapped-on lid
+  unplug_min: 0.25                 # one cable connector
+  min_service_records: 3           # real repair times replace the estimate from this many records on
   tool_change_min: 0.3              # per extra driver / bit that has to be swapped in
   target_max_min: 15                # score reaches 0 at this time
 
@@ -108,6 +111,7 @@ bands:                              # label by score
   - {min: 0,  label: "Critical"}
 
 confidence:                         # how far a result can be trusted (core/scoring.py)
+  min_coverage: 0.5                 # below this there is no product score, only component scores
   high_min_coverage: 1.0            # share of components that could be analysed
   low_below_coverage: 0.7
   low_above_unsure: 0.2             # share of parts whose type is still a guess

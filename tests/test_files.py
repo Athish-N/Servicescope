@@ -8,14 +8,14 @@ from conftest import ROOT
 OUT = "assemblies/output/"
 needs_samples = pytest.mark.skipif(not (ROOT / "Dump/fan_unit.step").is_file(),
                                    reason="downloaded sample models are not in the repository")
-REV = {r: (f"{OUT}appliance_rev{r}.step", f"{OUT}bom_rev{r}.csv") for r in "AB"}
+REV = {r: (f"{OUT}appliance_rev{r}.step", f"{OUT}bom_rev{r}.csv") for r in "ABC"}
 
 
 def comps(s):
     return {c["name"]: c for c in s["components"]}
 
 
-@pytest.mark.parametrize("rev", ["A", "B"])
+@pytest.mark.parametrize("rev", ["A", "B", "C"])
 def test_hand_derived_blockers(analysed, rev):
     _, out = analysed(*REV[rev])
     truth = json.loads((ROOT / OUT / f"ground_truth_rev{rev}.json").read_text(encoding="utf-8"))
@@ -29,11 +29,27 @@ def test_moving_the_pcb_improves_the_battery(analysed):
     assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(71.6)
 
 
+def test_bad_tool_access_is_found_and_costs_points(analysed):
+    b, c = analysed(*REV["B"]), analysed(*REV["C"])
+    truth = json.loads((ROOT / OUT / "ground_truth_revC.json").read_text(encoding="utf-8"))
+    screws = json.loads((c[1] / "appliance_revC_clearance.json").read_text(encoding="utf-8"))["fasteners"]
+    tight = {n: v for n, v in screws.items() if v["shaft_status"] != "ok"}
+    no_hand = {n: v for n, v in screws.items() if v["hand_status"] != "ok"}
+    for found, want, gap in ((tight, truth["tight_driver"], "shaft"), (no_hand, truth["no_room_for_hand"], "hand")):
+        assert set(found) == set(want)
+        for n, w in want.items():
+            assert found[n][f"{gap}_limited_by"] == w["near"] and found[n][f"{gap}_gap_mm"] == pytest.approx(w["gap_mm"], abs=0.1)
+    assert comps(c[0])["FAN"]["score"] == pytest.approx(comps(b[0])["FAN"]["score"] - 0.1 * (3 + 5), abs=0.11)
+    assert not any(v["shaft_status"] != "ok" or v["hand_status"] != "ok" for v in json.loads(
+        (b[1] / "appliance_revB_clearance.json").read_text(encoding="utf-8"))["fasteners"].values())
+
+
 @needs_samples
 def test_fan_unit_scores_the_same_with_and_without_its_bom(analysed):
     with_bom = analysed("Dump/fan_unit.step", "Dump/fan_unit_bom.csv")[0]
     without = analysed("Dump/fan_unit.step")[0]
-    assert with_bom["product"]["final_score"] == without["product"]["final_score"] == pytest.approx(76.3)
+    assert with_bom["product"]["final_score"] == pytest.approx(76.3)
+    assert without["product"]["final_score"] == pytest.approx(76.3, abs=0.3)      # the gasket counts as glued
 
 
 @needs_samples

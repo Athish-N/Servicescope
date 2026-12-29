@@ -5,11 +5,12 @@ python-fcl
 networkx
 numpy
 scipy
+numba             # fast removal and clearance checks
+scikit-learn      # learned repair-time correction
 pyyaml
 # web page
 flask
 # optional
 anthropic         # AI identification of unclear parts
-scikit-learn      # core/timemodel.py (learned repair-time correction)
 matplotlib        # core/contacts.py --plot
 pytest            # tests

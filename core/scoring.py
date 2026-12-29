@@ -131,7 +131,7 @@ def justify(name, final, weighted, crit, gate_hit, violations, cap):
 
 
 # ------------------------------------------------------------------ one component
-def score_component(name, plan, info, contacts, rules, top_z, attached, service,
+def score_component(name, plan, info, contacts, rules, opening, attached, service,
                     clearance=None, time_fix=None):
     cat = lambda n: info[n]["category"]
     W = rules["criteria_weights"]
@@ -145,6 +145,7 @@ def score_component(name, plan, info, contacts, rules, top_z, attached, service,
         obstruct += [n for n in units if cat(n) != "fastener" and n not in obstruct]
         obstruct_comp = [n for n in obstruct if cat(n) == "component"]
         fasteners = [s["part"] for s in steps if cat(s["part"]) == "fastener"]
+        cables = [c for s in steps for c in s.get("unplug", [])]
         glued = lambda ns: sum(info[n]["bom"].get("fastener_type") == "adhesive" for n in ns)
         n_adh_total = sum(glued(s["with"]) for s in steps)
         n_adh_self = glued(steps[-1]["with"])
@@ -205,17 +206,29 @@ def score_component(name, plan, info, contacts, rules, top_z, attached, service,
             b = info[f]["bom"]
             t += R["per_fastener_min"].get(b.get("fastener_type") or "screw",
                                            R["default_fastener_min"])
+        ride = [info[n]["bom"].get("fastener_type") for s in steps for n in s.get("with", [])]
+        t += sum(R["per_fastener_min"].get(x, 0.0) for x in ride if x in ("nut", "washer"))
         t += R["part_lift_min"] * (sum(1 for s in steps if cat(s["part"]) != "fastener") + len(units))
         t += R["adhesive_peel_min"] * n_adh_total
         t += R.get("tool_change_min", 0.0) * max(0, len(tools) - 1)
+        t += R.get("unplug_min", 0.0) * len(cables)
+        t += R.get("unclip_min", 0.0) * sum(bool(s.get("snap")) for s in steps)
         rule_min = t
         corrected = (time_fix or {}).get(name)
-        if corrected is not None:
+        records = (service or {}).get(name.upper())
+        if records and records["n_records"] < R.get("min_service_records", 3):
+            records = None
+        source = ""
+        if records:                                    # real repairs beat any estimate
+            t = corrected = records["median_min"]
+            source = f"median of {records['n_records']} service records"
+        elif corrected is not None:
             t = float(corrected)
+            source = "learned from timed repairs"
         sc = _clamp(100 * (1 - t / R["target_max_min"]))
         why = f"estimated {t:.1f} min (score hits 0 at {R['target_max_min']} min)"
         if corrected is not None:
-            why = (f"rule estimate {rule_min:.1f} min, corrected to {t:.1f} min by the time model "
+            why = (f"rule estimate {rule_min:.1f} min, replaced by {t:.1f} min, {source} "
                    f"(score hits 0 at {R['target_max_min']} min)")
         crit["repair_time"] = {"score": sc, "why": why,
                                "formula": f"100 x (1 - {t:.1f} / {R['target_max_min']} min)"}
@@ -223,7 +236,10 @@ def score_component(name, plan, info, contacts, rules, top_z, attached, service,
 
         # 6. ergonomics
         R = rules["ergonomics"]
-        depth = max(0.0, top_z - info[name]["bounds"][1][2])
+        # how deep the part sits, measured along the way it comes out
+        k, sg = "XYZ".index(steps[-1]["direction"][1]), 1 if steps[-1]["direction"][0] == "+" else -1
+        edge, own = opening[1 if sg > 0 else 0][k], info[name]["bounds"][1 if sg > 0 else 0][k]
+        depth = max(0.0, sg * (edge - own))
         extra_tools = max(0, len(tools) - 1)
         sc = _clamp(100 - R["penalty_per_mm_depth"] * depth
                     - R["penalty_per_extra_tool"] * extra_tools)
@@ -278,6 +294,7 @@ def score_component(name, plan, info, contacts, rules, top_z, attached, service,
                  "tools": sorted(tools), "obstructing_parts": obstruct,
                  "n_steps": len(steps), "n_fasteners": len(fasteners),
                  "buried_fasteners": buried, "clearance_issues": issues,
+                 "cables_unplugged": cables, "time_source": source or "estimate",
                  "corrected_repair_min": (round(float(corrected), 2) if corrected is not None else None)}
 
     # weighted contributions
@@ -347,12 +364,13 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
             fastens[n["id"]] = n.get("fastens", [])
     contacts = {"adj": adj, "fastens": fastens}
 
-    top_z = max(info[f]["bounds"][1][2] for f in fixed)
+    opening = [[pick(info[f]["bounds"][side][k] for f in fixed) for k in range(3)]
+               for side, pick in ((0, min), (1, max))]
     service = service or {}
 
     parts = {}
     for name, plan in plans.items():
-        parts[name] = score_component(name, plan, info, contacts, rules, top_z,
+        parts[name] = score_component(name, plan, info, contacts, rules, opening,
                                       attached, service, clearance, time_fix)
         parts[name]["trace"] = {
             "part": name,
@@ -388,6 +406,9 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
         tot = sum(cw.get(n, 1.0) for n in ok)
         product = round(sum(cw.get(n, 1.0) * p["final_score"] for n, p in ok.items()) / tot, 1)
         band = next(b["label"] for b in rules["bands"] if product >= b["min"])
+        # the parts that are easy to analyse are also the easy ones to reach: an average of a few would flatter
+        if len(ok) < rules["confidence"].get("min_coverage", 0.0) * len(parts):
+            product, band = None, "Too few components analysed"
     return {
         "meta": {**(meta or {}), "rule_version": rules["version"],
                  "generated": datetime.now(timezone.utc).isoformat(timespec="seconds")},
@@ -460,7 +481,6 @@ def print_report(rep):
             print(f"  Improve: {r}")
 
 
-# ------------------------------------------------------------------ CLI
 # ------------------------------------------------------------------ CLI
 def _read_service(path):
     """csv columns: part, minutes [, source, date, ticket]. Several rows per part are summarised."""

@@ -53,8 +53,7 @@ def preflight(parts, note, limits, extension=".step"):
             "Analyse a sub-assembly instead.")
         return _result(checks, {"parts": n})
     if n > P["warn_parts"]:
-        add("part_count", "warn", f"{n} parts: the analysis will be slow (it grows with the square "
-            "of the part count).")
+        add("part_count", "warn", f"{n} parts: the analysis will take several minutes.")
     else:
         add("part_count", "pass", f"{n} parts")
 

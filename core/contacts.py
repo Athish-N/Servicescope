@@ -3,7 +3,7 @@ ServiceScope step 3 - part-contact graph.
 
 Two parts are "in contact" when the gap between their meshes is <= tol (mm),
 or when they overlap (typical for a screw shank inside a hole).
-Method: bounding-box pre-filter, then an exact mesh distance check with FCL.
+Method: bounding-box pre-filter, then exact triangle distances (core/sweep.py).
 
 Run from the servicescope folder:
   python -m core.contacts assemblies/output/appliance_revA.step \
@@ -17,38 +17,25 @@ from pathlib import Path
 import numpy as np
 import networkx as nx
 
-from core.collide import Body
+from core.sweep import touching
 from core.loader import load_assembly
 
 
-def _boxes_close(a, b, tol):
-    """True if the two axis-aligned boxes are within tol of each other."""
-    return bool(np.all(a[0] - tol <= b[1]) and np.all(b[0] - tol <= a[1]))
+def contact_pairs(parts, tol=0.1):
+    """Index pairs of touching parts. They do not depend on the part types, so they can be reused."""
+    return touching([p.mesh for p in parts], tol)
 
 
-def build_contact_graph(parts, tol=0.1):
+def build_contact_graph(parts, tol=0.1, pairs=None):
     """Return a networkx Graph. Nodes = part names, edges = contacts."""
-    bodies = {p.name: Body(p.mesh) for p in parts}
     G = nx.Graph()
     for p in parts:
         G.add_node(p.name, category=p.category, bom_line=p.bom_line,
                    centroid=[round(float(x), 2) for x in p.mesh.bounds.mean(axis=0)])
-
-    n = len(parts)
-    for i in range(n):
-        for j in range(i + 1, n):
-            a, b = parts[i], parts[j]
-            if not _boxes_close(a.bounds, b.bounds, tol):
-                continue
-            overlap = bodies[a.name].hits(bodies[b.name])
-            dist = 0.0 if overlap else bodies[a.name].distance(bodies[b.name])
-            if overlap or dist <= tol:
-                lo = np.maximum(a.bounds[0], b.bounds[0])
-                hi = np.minimum(a.bounds[1], b.bounds[1])
-                center = ((lo + hi) / 2).round(2).tolist()
-                G.add_edge(a.name, b.name, distance=round(max(dist, 0.0), 4),
-                           overlap=overlap, center=center)
-
+    bounds = [p.bounds for p in parts]
+    for i, j in contact_pairs(parts, tol) if pairs is None else pairs:
+        lo, hi = np.maximum(bounds[i][0], bounds[j][0]), np.minimum(bounds[i][1], bounds[j][1])
+        G.add_edge(parts[i].name, parts[j].name, center=((lo + hi) / 2).round(2).tolist())
     # A fastener "fastens" the non-fastener parts it touches.
     for name, data in G.nodes(data=True):
         if data["category"] == "fastener":

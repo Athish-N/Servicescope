@@ -11,24 +11,37 @@ Run from the servicescope folder:
 """
 import argparse
 import csv
+import hashlib
 import io
 import json
+import pickle
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import trimesh
-import cadquery as cq
+
+from core import stepread
+
+CACHE = Path(__file__).resolve().parent.parent / "runs" / ".cache"
+CACHE_VERSION, CACHE_FILES = 2, 12
 
 
 @dataclass
 class Part:
     idx: int
     name: str
-    shape: object                      # cadquery Shape, already in world position
+    shape: object                      # cadquery Shape in world position (only with shapes=True)
     mesh: trimesh.Trimesh              # tessellated copy used for contacts / collisions
     bom: dict = field(default_factory=dict)
+    path: list = field(default_factory=list)      # names of the assemblies it sits in
+    product: str = ""                  # product name, when it differs from the instance name
+    geom: dict = None                  # mesh and surfaces before positioning, shared by copies
+    matrix: np.ndarray = None          # position of this copy
+    nodes: list = field(default_factory=list)     # numbers of the assemblies in path
+    members: list = field(default_factory=list)   # pieces of a bought-in unit, see core/units.py
+    hint: dict = None                  # what the unit is
 
     @property
     def category(self):
@@ -95,7 +108,7 @@ def clean_row(row):
     if r["category"] == "fastener" and r["fastener_type"] in ("adhesive", "soldered"):
         # a label or pad holds nothing: it travels with the part it is stuck to
         r["category"] = "other"
-    if r["category"] in ("structure", "component"):
+    if r["category"] in ("structure", "component") and (r["category"], r["fastener_type"]) != ("component", "cable"):
         r["fastener_type"] = ""
     mat = re.sub(r"[^a-z0-9]", "", r.get("material", "").lower())
     if re.fullmatch(r"(li|lithium)(ion|po|polymer|ionpolymer)?(battery|cell|pack)?|lipo|lifepo4|nmc", mat):
@@ -147,103 +160,89 @@ def _match_bom(name, bom):
 
 
 # ---------------------------------------------------------------- geometry
-def _shape_of(obj):
-    """Turn a cadquery Workplane/Shape into a single Shape (or None)."""
-    if obj is None:
-        return None
-    if isinstance(obj, cq.Workplane):
-        vals = [v for v in obj.vals() if isinstance(v, cq.Shape)]
-        if not vals:
-            return None
-        return vals[0] if len(vals) == 1 else cq.Compound.makeCompound(vals)
-    return obj
+GENERIC = re.compile(r"^(=>)?\[[\d:]+\]$|^(NAUO|SOLID|COMPOUND|SHELL|OPEN CASCADE.*|NONE|UNKNOWN)?[\s_:.\-]*\d*$", re.I)
 
 
-def to_mesh(shape, tol=0.1, ang=0.2):
-    """Tessellate a cadquery Shape into a trimesh (tol in mm)."""
-    verts, tris = shape.tessellate(tol, ang)
-    v = np.array([[p.x, p.y, p.z] for p in verts], dtype=float)
-    f = np.array(tris, dtype=int)
-    return trimesh.Trimesh(vertices=v, faces=f, process=True)
+def part_name(leaf):
+    """Instance name, or the product or assembly name when the instance name says nothing."""
+    for n in (leaf["name"], leaf["product"], *reversed(leaf["path"])):
+        if n and not GENERIC.match(n.strip()):
+            return n.strip()
+    return leaf["name"] or "PART"
 
 
-def _walk(node, parent_loc, out):
-    """Depth-first walk of a cadquery Assembly, collecting (name, world_shape)."""
-    loc = parent_loc * node.loc if node.loc is not None else parent_loc
-    shape = _shape_of(node.obj)
-    if shape is not None:
-        out.append((node.name, shape.moved(loc)))
-    for child in node.children:
-        _walk(child, loc, out)
-
-
-def _read_named_parts(step_path):
-    """Return (list of (name, shape), note). Tries assembly import, then solid split."""
-    assy = None
-    for reader in ("importStep", "load"):
-        fn = getattr(cq.Assembly, reader, None)
-        if fn is None:
-            continue
-        try:
-            assy = fn(str(step_path))
-            break
-        except Exception:
-            assy = None
-
-    out = []
-    if assy is not None:
-        _walk(assy, cq.Location(), out)
-    if out:
-        return out, "assembly structure and names read from STEP"
-
-    # Fallback: single compound -> split into solids, names are lost.
+def _read_leaves(step_path, tol, shapes):
+    """stepread.read with a disk cache: rescoring or comparing a file does not read it again."""
+    if shapes:
+        return stepread.read(step_path, tol, shapes=True)
+    key = hashlib.sha256(Path(step_path).read_bytes()).hexdigest()[:24]
+    file = CACHE / f"{key}_{CACHE_VERSION}_{tol:g}.pkl"
     try:
-        wp = cq.importers.importStep(str(step_path))
-    except Exception as e:
+        leaves = pickle.loads(file.read_bytes())
+        file.touch()
+        return leaves
+    except Exception:                                  # not there yet, or damaged
+        leaves = stepread.read(step_path, tol)
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        part = file.with_suffix(".tmp")
+        part.write_bytes(pickle.dumps(leaves, protocol=5))
+        part.replace(file)
+        for old in sorted(CACHE.glob("*.pkl"), key=lambda f: -f.stat().st_mtime)[CACHE_FILES:]:
+            old.unlink()
+    except OSError as e:                               # a full disk must not stop the analysis
+        print(f"  (the loaded file could not be cached: {e})")
+    return leaves
+
+
+def _read_named_parts(step_path, tol, shapes):
+    """Return (list of (name, leaf), note)."""
+    try:
+        leaves = _read_leaves(step_path, tol, shapes)
+    except ValueError as e:
         raise ValueError(
             "the STEP header is fine, but the CAD kernel (OpenCascade) could not read the geometry "
             f"({e}). The file may use an unsupported STEP version or be damaged. Re-export it as STEP "
             "AP214 from the CAD program, or open it in a free STEP viewer to check that it is valid.") from e
-    solids = []
-    for v in wp.vals():
-        solids.extend(v.Solids())
-    out = [(f"PART_{i + 1:03d}", s) for i, s in enumerate(solids)]
-    return out, "WARNING: no assembly names found, split into solids (names are generic)"
+    if leaves and all(x["name"].startswith("PART_") and not x["path"] for x in leaves):
+        return ([(x["name"], x) for x in leaves],
+                "WARNING: no assembly names found, split into solids (names are generic)")
+    return [(part_name(x), x) for x in leaves], "assembly structure and names read from STEP"
 
 
 # ---------------------------------------------------------------- main API
-def load_assembly(step_path, bom_path=None, tol=0.1):
-    """Load a STEP assembly into a list of Part. Returns (parts, report_dict)."""
+def load_assembly(step_path, bom_path=None, tol=0.1, shapes=False):
+    """Load a STEP assembly into a list of Part. Returns (parts, report_dict).
+    shapes=True also keeps the exact CAD shapes, which is needed to write a new STEP file."""
     problem = diagnose_step(step_path)
     if problem:
         raise ValueError(problem)
     if bom_path and not Path(bom_path).is_file():
         raise FileNotFoundError(f"BOM file not found: {Path(bom_path).resolve()}")
-    named, note = _read_named_parts(step_path)
+    named, note = _read_named_parts(step_path, tol, shapes)
     notes = []
     bom = read_bom(bom_path, notes)
 
     parts, seen, unmatched = [], {}, []
     used_bom = set()
-    for name, shape in named:
+    for name, leaf in named:
         # keep names unique
         if name in seen:
             seen[name] += 1
             name = f"{name}#{seen[name]}"
         else:
             seen[name] = 1
-        try:
-            mesh = to_mesh(shape, tol=tol)
-        except Exception as e:
-            print(f"  skipped {name}: could not tessellate ({e})")
-            continue
+        g, M = leaf["geom"], leaf["matrix"]
+        faces = g["faces"] if np.linalg.det(M[:3, :3]) > 0 else g["faces"][:, ::-1]
+        mesh = trimesh.Trimesh(g["verts"] @ M[:3, :3].T + M[:3, 3], faces, process=False)
         key = _match_bom(name, bom) if bom else None
         row = bom[key] if key else {}
         if bom and not key:
             unmatched.append(name)
         if key:
             used_bom.add(key)
-        parts.append(Part(idx=len(parts), name=name, shape=shape, mesh=mesh, bom=row))
+        parts.append(Part(len(parts), name, leaf.get("shape"), mesh, row, leaf["path"], leaf["product"], g, M,
+                          leaf["nodes"]))
 
     report = {
         "note": note,

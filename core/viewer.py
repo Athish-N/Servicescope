@@ -2,8 +2,8 @@
 ServiceScope step 6 - 3D viewer (three.js).
 
 Builds ONE self-contained HTML file per revision from the STEP model, the removal
-plan and the score report. Open it in any browser (needs internet once, because
-three.js is loaded from a CDN).
+plan and the score report. It works without internet,
+because three.js is included.
 
 What you see
   Heat map     : parts coloured by how many components need them removed first
@@ -22,15 +22,46 @@ Run from the servicescope folder:
       --out assemblies/output/viewer_revA.html
 """
 import argparse
+import base64
+import html
 import json
 from pathlib import Path
+
+import numpy as np
+
+VENDOR = Path(__file__).resolve().parent / "vendor"          # three.js r128, MIT licence
 
 CATEGORY_NOTE = {"fastener": "fastener", "component": "component",
                  "structure": "structure", "other": "other"}
 
 
+def _b64(a, kind):
+    return base64.b64encode(np.ascontiguousarray(a, dtype=kind).tobytes()).decode("ascii")
+
+
+def _pack(parts):
+    """Every different shape once (16 bit numbers inside its box), and where each part puts it."""
+    shapes, index, out = [], {}, []
+    for p in parts:
+        shared = p.get("geom") is not None
+        key = id(p["geom"]) if shared else id(p["mesh"])
+        if key not in index:
+            v = np.asarray(p["geom"]["verts"] if shared else p["mesh"].vertices, float)
+            f = np.asarray(p["geom"]["faces"] if shared else p["mesh"].faces)
+            lo = v.min(axis=0)
+            step = np.maximum((v.max(axis=0) - lo) / 65535, 1e-9)
+            index[key] = len(shapes)
+            shapes.append({"lo": lo.round(4).tolist(), "step": step.tolist(), "v": _b64(((v - lo) / step).round(), "<u2"),
+                           "f": _b64(f, "<u2" if len(v) < 65536 else "<u4"), "wide": len(v) >= 65536})
+        row = {"name": p["name"], "g": index[key]}
+        if shared:
+            row["m"] = np.asarray(p["matrix"], float).round(6).ravel().tolist()
+        out.append(row)
+    return shapes, out
+
+
 def build_data(parts, removal, score, clearance=None):
-    """parts: [{name, category, bom, v (flat list), f (flat list)}]"""
+    """parts: [{name, category, bom, mesh[, geom, matrix]}]"""
     plans = removal["plans"]
     heat, needed_by = {}, {}
     for comp, plan in plans.items():
@@ -49,6 +80,7 @@ def build_data(parts, removal, score, clearance=None):
             "recommendations": p["recommendations"], "metrics": p["metrics"],
             "trace": p["trace"],
         }
+    shapes, placed = _pack(parts)
     return {
         "meta": score["meta"],
         "product": score["product"],
@@ -65,14 +97,18 @@ def build_data(parts, removal, score, clearance=None):
         "clearance_settings": (clearance or {}).get("settings", {}),
         "category": {p["name"]: p["category"] for p in parts},
         "bom": {p["name"]: p["bom"] for p in parts},
-        "parts": [{"name": p["name"], "v": p["v"], "f": p["f"]} for p in parts],
+        "shapes": shapes, "parts": placed,
+        "tilted": removal.get("tilted", {}),
     }
 
 
 def build_html(data):
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     title = data["meta"].get("step_file", "assembly")
-    return TEMPLATE.replace("__DATA__", payload).replace("__TITLE__", title)
+    page = TEMPLATE.replace("__TITLE__", html.escape(title))
+    for mark, name in (("__THREE__", "three.min.js"), ("__ORBIT__", "OrbitControls.js")):
+        page = page.replace(mark, (VENDOR / name).read_text(encoding="utf-8"))      # works without internet
+    return page.replace("__DATA__", payload)
 
 
 TEMPLATE = r'''<!DOCTYPE html>
@@ -142,8 +178,8 @@ TEMPLATE = r'''<!DOCTYPE html>
   <div id="score"></div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>__THREE__</script>
+<script>__ORBIT__</script>
 <script>
 const D = __DATA__;
 const $ = id => document.getElementById(id);
@@ -173,21 +209,32 @@ scene.add(sun);
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
-const meshes = {};
+const meshes = {}, home = {};
 const bbox = new THREE.Box3();
-D.parts.forEach(p => {
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+const many = D.parts.length > 400;      // outlines of every part would make big models slow
+const shapes = D.shapes.map(s => {
+  const q = new Uint16Array(bytes(s.v)), v = new Float32Array(q.length);
+  for (let i = 0; i < q.length; i++) v[i] = s.lo[i % 3] + q[i] * s.step[i % 3];
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p.v, 3));
-  g.setIndex(p.f);
+  g.setAttribute('position', new THREE.BufferAttribute(v, 3));
+  g.setIndex(new THREE.BufferAttribute(s.wide ? new Uint32Array(bytes(s.f)) : new Uint16Array(bytes(s.f)), 1));
   g.computeVertexNormals();
+  return {g, edges: many ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(g, 30)};
+});
+D.parts.forEach(p => {
+  const g = shapes[p.g].g;
   const mat = new THREE.MeshStandardMaterial({color:0x8899aa, flatShading:true, transparent:true,
       opacity:1, roughness:0.6, metalness:0.1, side:THREE.DoubleSide});
   const mesh = new THREE.Mesh(g, mat);
   mesh.userData.name = p.name;
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30),
+  const edges = new THREE.LineSegments(shapes[p.g].edges,
       new THREE.LineBasicMaterial({color:0x000000, transparent:true, opacity:0.4}));
   mesh.add(edges);
   mesh.userData.edges = edges;
+  mesh.matrixAutoUpdate = false;
+  if (p.m) mesh.matrix.set(...p.m);
+  home[p.name] = mesh.matrix.clone();
   scene.add(mesh);
   meshes[p.name] = mesh;
   bbox.expandByObject(mesh);
@@ -203,10 +250,13 @@ besidePanel();
 camera.near = diag/200; camera.far = diag*20; camera.updateProjectionMatrix();
 controls.update();
 
+function moveBy(name, x, y, z) {
+  meshes[name].matrix.copy(home[name]).premultiply(new THREE.Matrix4().makeTranslation(x, y, z));
+}
 function style(name, hex, opacity) {
   const m = meshes[name];
   m.visible = true;
-  m.position.set(0, 0, 0);
+  m.matrix.copy(home[name]);
   m.material.color.set(hex);
   m.material.opacity = opacity;
   m.userData.edges.material.opacity = opacity < 0.3 ? 0.08 : 0.4;
@@ -264,7 +314,7 @@ function showTool(name) {
   clearTool();
   const c = D.clearance[name], S = D.clearance_settings;
   if (!c || !S || !S.shaft_length_mm || !THREE.CylinderGeometry) return;
-  const d = DIRV[c.direction]; if (!d) return;
+  const d = c.axis || DIRV[c.direction]; if (!d) return;
   toolGroup = new THREE.Group();
   const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(d[0], d[1], d[2]);
   const q = new THREE.Quaternion().setFromUnitVectors(up, dir);
@@ -346,13 +396,15 @@ function showComp(name, s) {
     const group = [st.part].concat(st.with || []);
     if (i < s - 1) group.forEach(g => meshes[g].visible = false);
     else if (i === s - 1) {
-      const d = DIRV[st.direction] || [0, 0, 1];
-      group.forEach(g => { meshes[g].position.set(d[0]*28, d[1]*28, d[2]*28); meshes[g].material.color.set(0xffe14d); });
+      const d = (D.tilted[st.part] || {})[st.direction] || DIRV[st.direction] || [0, 0, 1], far = Math.max(8, diag * 0.12);
+      group.forEach(g => { moveBy(g, d[0]*far, d[1]*far, d[2]*far); meshes[g].material.color.set(0xffe14d); });
     }
   });
   const cur = steps[s - 1];
   $('stepText').innerHTML = `<b>Step ${s} of ${n}:</b> remove <code>${esc(cur.part)}</code> ${esc(cur.direction)}` +
-    (cur.with && cur.with.length ? ` <span class="mute">(takes ${esc(cur.with.join(', '))} with it)</span>` : '');
+    (cur.with && cur.with.length ? ` <span class="mute">(takes ${esc(cur.with.join(', '))} with it)</span>` : '') +
+    (cur.snap ? `<br>Unclip it from ${esc(cur.snap.join(', '))}` : '') +
+    (cur.unplug ? `<br>Unplug first: ${esc(cur.unplug.join(', '))}` : '');
   $('legend').innerHTML = `<div><span class="sw" style="background:#3fb950"></span>target: ${esc(name)}</div>
     <div><span class="sw" style="background:#f85149"></span>obstructing part (must come off)</div>
     <div><span class="sw" style="background:#f0a030"></span>fastener to remove</div>
@@ -423,12 +475,6 @@ showHeat();
 
 
 # ---------------------------------------------------------------- CLI
-def _mesh_to_lists(mesh):
-    v = [round(float(x), 2) for x in mesh.vertices.reshape(-1)]
-    f = [int(x) for x in mesh.faces.reshape(-1)]
-    return v, f
-
-
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Build the 3D viewer html")
     ap.add_argument("--step", required=True)
@@ -442,16 +488,14 @@ if __name__ == "__main__":
     from core.loader import load_assembly      # needs cadquery, imported only here
 
     parts, _ = load_assembly(args.step, args.bom)
-    plist = []
-    for p in parts:
-        v, f = _mesh_to_lists(p.mesh)
-        plist.append({"name": p.name, "category": p.category, "bom": p.bom, "v": v, "f": f})
+    plist = [{"name": p.name, "category": p.category, "bom": p.bom, "mesh": p.mesh, "geom": p.geom,
+              "matrix": p.matrix} for p in parts]
 
     removal = json.loads(Path(args.removal).read_text(encoding="utf-8"))
     score = json.loads(Path(args.score).read_text(encoding="utf-8"))
     clearance = (json.loads(Path(args.clearance).read_text(encoding="utf-8"))
                  if args.clearance else None)
-    html = build_html(build_data(plist, removal, score, clearance))
-    Path(args.out).write_text(html, encoding="utf-8")
-    print(f"Viewer written to {args.out}  ({len(html) / 1e6:.1f} MB)")
-    print("Open it by double-clicking the file (internet needed once to load three.js).")
+    page = build_html(build_data(plist, removal, score, clearance))
+    Path(args.out).write_text(page, encoding="utf-8")
+    print(f"Viewer written to {args.out}  ({len(page) / 1e6:.1f} MB)")
+    print("Open it by double-clicking the file.")
