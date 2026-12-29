@@ -17,13 +17,20 @@ def _delta(x, y):
     return None if x is None or y is None else round(y - x, 1)
 
 
+def _minutes(p):
+    """The time the score is based on: service records or a learned correction before the estimate."""
+    return p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min")
+
+
 def compare(a, b):
     out = {"a": a["meta"].get("step_file"), "b": b["meta"].get("step_file"),
            "rules_a": a["meta"].get("rule_version"), "rules_b": b["meta"].get("rule_version"),
            "same_rules": a["meta"].get("rules_sha256") == b["meta"].get("rules_sha256"),
            "product": {"a": a["product"]["final_score"], "b": b["product"]["final_score"],
                        "delta": _delta(a["product"]["final_score"], b["product"]["final_score"])},
-           "subsystems": {}, "parts": {}}
+           "subsystems": {}, "parts": {},
+           "only_in_a": [n for n in a["parts"] if n not in b["parts"]],
+           "only_in_b": [n for n in b["parts"] if n not in a["parts"]]}
     for s in a["subsystems"]:
         if s in b["subsystems"]:
             x, y = a["subsystems"][s]["final_score"], b["subsystems"][s]["final_score"]
@@ -37,8 +44,7 @@ def compare(a, b):
             "a": pa["final_score"], "b": pb["final_score"],
             "delta": _delta(pa["final_score"], pb["final_score"]),
             "steps": [pa["metrics"].get("n_steps"), pb["metrics"].get("n_steps")],
-            "minutes": [pa["metrics"].get("estimated_repair_min"),
-                        pb["metrics"].get("estimated_repair_min")],
+            "minutes": [_minutes(pa), _minutes(pb)],
             "gate": [pa["gate_triggered"], pb["gate_triggered"]],
             "criteria_delta": {c: round(pb["criteria"][c]["score"] - pa["criteria"][c]["score"], 1)
                                for c in CRITERIA} if both else {},
@@ -70,6 +76,10 @@ def show(c):
         gate = f"{'Y' if d['gate'][0] else '-'}->{'Y' if d['gate'][1] else '-'}"
         print(f"  {n:<10} {str(d['a']):>7} {str(d['b']):>7} {sign(d['delta']):>6} {steps:>9} "
               f"{mins:>13} {gate:>10}")
+
+    for key, name in (("only_in_a", c["a"]), ("only_in_b", c["b"])):
+        if c[key]:
+            print(f"\nOnly in {name}, so not compared: {', '.join(c[key])}")
 
     changed = {n: d for n, d in c["parts"].items() if d["why_changed"]}
     if changed:

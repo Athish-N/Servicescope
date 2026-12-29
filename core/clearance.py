@@ -157,7 +157,7 @@ def tool_for(rules, bom):
     code = rules.get("tool_size", {}).get(drive, {}).get(size, "")
     C = rules["clearance"]
     dia = C["shaft_diameter_mm"].get(code, C["default_shaft_mm"])
-    return rules["tools"].get(drive, "hands / pry tool"), code, dia / 2.0
+    return rules["tools"].get(drive) or f"{drive} driver", code, dia / 2.0
 
 
 # ------------------------------------------------------------------ main evaluation
@@ -244,6 +244,8 @@ def evaluate_clearance(parts, removal, rules, points=None):
         skip = np.zeros((len(rows), len(names)), np.bool_)
         for n, r in enumerate(rows):
             skip[n, [at[x] for x in r[3] if x in at]] = True
+        # a cable bends out of the way of the tool, as it does for parts that are taken out
+        skip |= np.array([(parts[n].get("bom") or {}).get("fastener_type") == "cable" for n in names])
         skip |= np.array([len(p) == 0 for p in P])
         tip, u = np.array([r[1] for r in rows]), np.array([r[2] for r in rows])
         full, n = np.vstack(P), len(rows)

@@ -16,6 +16,8 @@ import contextlib
 import io
 import json
 import pickle
+import re
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,16 +26,16 @@ import yaml
 
 from core import ai_classify, memory
 from core.clearance import evaluate_clearance, part_data, print_report as print_clearance
-from core.classify import facts_of, settle_on_boards
+from core.classify import facts_of, features, nearest_metric, settle_on_boards
 from core.contacts import build_contact_graph, contact_pairs, graph_to_dict
 from core.loader import clean_row, load_assembly
 from core.preflight import preflight, print_result
 from core.recognise import recognise
 from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, pick_base, plan_all, soldered_to, stays_with
-from core.scoring import (_read_service, _score, _sha, print_report as print_score, rate_confidence,
+from core.scoring import (_read_service, _score, _sha, check_rules, print_report as print_score, rate_confidence,
                           score_assembly)
 from core.timemodel import apply_model
-from core.units import join_units
+from core.units import join_listed, join_units
 from core.viewer import build_data, build_html
 
 
@@ -91,6 +93,10 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
     parts = [p for p in parts if len(p.mesh.faces)]
     if not parts:
         raise PipelineError("load", "no parts found in the file")
+    if bom_path:
+        parts, extra = join_listed(parts, bom_path)
+        if extra:
+            report["bom_notes"].append(f"{len(extra)} rows of your BOM match no part in the CAD file: {_some(extra)}")
     if bom_path and not any(p.bom for p in parts):
         raise PipelineError("load", "none of the names in the BOM match a part in the CAD file. The "
                             f"'instance' column needs names like: {', '.join(p.name for p in parts[:4])}")
@@ -136,12 +142,17 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
                      reason=p.hint["reason"], fastener_type="", fastener_size="", drive="", confidence="high",
                      source="assembly", review="")
         if p.bom and p.category != "unknown":
-            rows.append({**{k: "" for k in ai_classify.OUT_COLUMNS}, **p.bom, "instance": p.name,
-                         "bom_line": p.bom.get("bom_line", ""), "confidence": "high",
-                         "reason": "from your BOM", "source": "bom", "review": ""})
+            # a parts list saved by this tool also says what was only a guess: that stays a guess
+            doubt = (p.bom.get("review") or "").lower() == "yes"
+            row = {**{k: "" for k in ai_classify.OUT_COLUMNS}, **p.bom, "instance": p.name,
+                   "bom_line": p.bom.get("bom_line", ""), "confidence": "low" if doubt else "high",
+                   "reason": p.bom.get("reason") or "from your BOM", "source": "bom", "review": "yes" if doubt else ""}
+            _complete_screw(p, row)
+            rows.append(row)
         else:
             if bom_path:
-                g = {**g, "review": "yes", "reason": "missing from your BOM; " + g["reason"]}
+                g = {**g, "review": "yes", "reason": ("your BOM gives no usable category; " if p.bom else
+                                                      "missing from your BOM; ") + g["reason"]}
             rows.append(g)
     if learned:
         n = memory.apply(rows, memory.recall(parts, learned), step_path.name)
@@ -159,6 +170,16 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
                     list(report["bom_notes"]), ai_error, timing, pairs)
 
 
+def _complete_screw(part, row):
+    """A screw without a drive or size in the part list: the size is measured, the drive assumed and said."""
+    if row["category"] != "fastener" or row.get("fastener_type") != "screw":
+        return
+    if not row.get("fastener_size"):
+        row["fastener_size"] = nearest_metric(features(part.mesh.vertices, part.volume)["shank_d"])
+    if not row.get("drive"):                           # "none" is an answer: a thumb screw needs no tool
+        row.update(drive="Phillips", reason=f"{row.get('reason') or ''}; drive ASSUMED Phillips".lstrip("; "))
+
+
 def apply_edits(prep, edits, out_dir, learned=None):
     """edits: {part name: {category, fastener_type, material, ...}} confirmed by the user.
     learned: file in which to remember these answers for later uploads."""
@@ -169,16 +190,23 @@ def apply_edits(prep, edits, out_dir, learned=None):
             continue
         new = {k: str(e[k]).strip()[:60] for k in allowed if k in e}
         changed = any(new[k] != (r.get(k) or "") for k in new)
+        if new.get("fastener_type", r.get("fastener_type")) != r.get("fastener_type"):
+            r.update(drive="", fastener_size="")       # these belonged to the old type
         r.update(new)
         clean, note = clean_row(r)
         r.update(clean)
+        prep.notes = [n for n in prep.notes if not n.startswith(f"{p.name}: battery type")]
         if note:
             prep.notes.append(note)
         if r["category"] == "fastener" and not r["fastener_type"]:
             r["fastener_type"] = "screw"
+        if r["category"] == "unknown":                 # "Not sure" is an answer too
+            r.update(review="yes", confidence="low", source="user", reason="you were not sure what this is")
+            continue
         r.update(review="", confidence="high")
         if changed:
             r.update(source="user", reason="set by the user")
+        _complete_screw(p, r)
     if learned:
         memory.learn([(p, r) for p, r in zip(prep.parts, prep.rows) if p.name in edits], prep.step_path.name, learned)
     ai_classify.write_rows(prep.rows, Path(out_dir) / prep.bom_file)
@@ -192,6 +220,10 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     base, step_path = prep.step_path.stem, prep.step_path
     rules = yaml.safe_load(Path(rules_path).read_text(encoding="utf-8"))
     limits = yaml.safe_load(Path(limits_path).read_text(encoding="utf-8"))
+    try:
+        check_rules(rules)
+    except (ValueError, KeyError) as e:
+        raise PipelineError("scoring", str(e))
     timing, t0 = dict(prep.timing), time.time()
     unsure = [r["instance"] for r in prep.rows if r.get("review")]
     summary = {"input": step_path.name, "files": {"bom": prep.bom_file}, "timing_s": timing,
@@ -242,10 +274,17 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
                                                  meta, service, clearance["fasteners"], time_fix)
     rep = score()
     assumed = list(prep.notes)                         # a copy: the file can be analysed again after edits
+    battery = [r["instance"] for r in prep.rows if r["category"] == "component" and r.get("material") == "Li-ion"
+               and (r.get("reason") or "").startswith("name contains")
+               and not re.search(r"li[\s_-]?ion|lipo|lithium|18650", r["instance"], re.I)]
+    if battery:
+        assumed.append(f"{_some(battery)}: battery type not given, assumed lithium so the safety rules apply")
     if TIME_MODEL.is_file():
         bundle = pickle.loads(TIME_MODEL.read_bytes())
         rep = score(apply_model(rep, bundle))
         assumed.append(f"repair times are corrected with {bundle['report']['items_train']} timed repairs")
+    if service_path and not service:
+        assumed.append("the service records were not used: the file needs the columns part and minutes")
     if service:
         used_rec = [n for n, p in rep["parts"].items() if "service" in p["metrics"].get("time_source", "")]
         assumed.append(f"repair time of {_some(used_rec)} comes from service records" if used_rec else
@@ -259,8 +298,8 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     limit = rules["step_count"]["full_scale_steps"]
     long_way = sum(n > limit for n in counts) > 0.25 * max(len(counts), 1)
     if long_way:
-        assumed.append(f"{sum(n > limit for n in counts)} components need more than {limit} steps. Parts are only moved in "
-                       "straight lines here; by tilting parts or lifting out whole modules a technician may need fewer")
+        assumed.append(f"{sum(n > limit for n in counts)} components need more than {limit} steps; "
+                       "a technician may know a shorter way")
     snapped = sorted({s["part"] for pl in plans.values() for s in pl["steps"] if s.get("snap")})
     if snapped:
         assumed.append(f"{_some(snapped)} can only come off by unclipping: a lip up to 1 mm wide holds it, "
@@ -369,6 +408,7 @@ def print_summary(s):
 
 # ------------------------------------------------------------------ CLI
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")           # part names can hold characters the console lacks
     ap = argparse.ArgumentParser(description="STEP file -> serviceability report")
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("analyze")

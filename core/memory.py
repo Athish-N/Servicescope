@@ -94,7 +94,9 @@ def apply(rows, found, source):
         k = found.get(r["instance"])
         if not k or r.get("source") == "bom":
             continue
-        agrees = r["category"] == k["category"] and (r.get("fastener_type") or "") == k["fastener_type"]
+        lithium = lambda x: x.get("material") == "Li-ion"       # decides whether the safety rules apply
+        agrees = r["category"] == k["category"] and (r.get("fastener_type") or "") == k["fastener_type"] \
+            and lithium(r) == lithium(k)
         where = f"you said so for the same shape ({k['name']} in {k['file']})"
         if agrees:
             if r["review"] and k["sure"]:

@@ -18,6 +18,7 @@ from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Space
 
 TONE = {"Good": "#1a7f37", "Fair": "#9a6700", "Poor": "#bc4c00", "Critical": "#cf222e"}
 GRID, HEAD = colors.HexColor("#d0d7de"), colors.HexColor("#f3f5f7")
+LONGEST = 700               # letters in one table cell: a row must fit on a page
 DETAILED = 40               # beyond this many components only the lowest scores are explained
 
 
@@ -55,6 +56,7 @@ def build_pdf(summary, path):
     h1, h2 = P("h1", fontName=bold, fontSize=18, leading=22), P("h2", fontName=bold, fontSize=12, leading=16, spaceBefore=10, spaceAfter=4)
     h3 = P("h3", fontName=bold, fontSize=10, leading=14, spaceBefore=8)
     t = lambda s, style=body: Paragraph(escape(str(s)), style)
+    cell = lambda s: t(s if len(str(s)) <= LONGEST else str(s)[:LONGEST].rsplit(", ", 1)[0] + " ... (in full in the text report)", small)
     tint = lambda s, band, size=9: Paragraph(f'<font color="{TONE.get(band, "#57606a")}" size="{size}"><b>{escape(str(s))}</b></font>',
                                             P("big", leading=size * 1.25))
 
@@ -95,7 +97,7 @@ def build_pdf(summary, path):
         lost = [l for l in c["justification"]["losses"] if l["lost"] > 0]
         if lost:
             rows = [[t(x, P("th", fontName=bold)) for x in ("Criterion", "Lost", "Reason", "Calculation, from 0 to 100")]]
-            rows += [[t(l["criterion"].replace("_", " ")), t(l["lost"]), t(l["why"], small), t(l["formula"], small)] for l in lost]
+            rows += [[t(l["criterion"].replace("_", " ")), t(l["lost"]), cell(l["why"]), cell(l["formula"])] for l in lost]
             block += [Spacer(1, 1.5 * mm), table(rows, (32, 13, 80, 55))]
         block += [Spacer(1, 1.5 * mm), Paragraph("<b>Removal order:</b> " + escape(" → ".join(_how(s) for s in c["sequence"])), body)]
         if c["recommendations"]:

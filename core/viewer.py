@@ -103,7 +103,7 @@ def build_data(parts, removal, score, clearance=None):
 
 
 def build_html(data):
-    payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
+    payload = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
     title = data["meta"].get("step_file", "assembly")
     page = TEMPLATE.replace("__TITLE__", html.escape(title))
     for mark, name in (("__THREE__", "three.min.js"), ("__ORBIT__", "OrbitControls.js")):

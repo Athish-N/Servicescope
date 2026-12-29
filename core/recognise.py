@@ -76,7 +76,7 @@ class Shape:
                 for hole in (0.0, 1.0):
                     x = rows[(np.abs(rows[:, 0] - r) < 0.011) & (rows[:, 9] == hole)]
                     # at least three quarters of the way round, or it is only a rounded corner
-                    if not len(x):
+                    if not len(x) or r <= 0 or x[:, 8].max() <= 0:
                         continue
                     round_share = x[:, 7].sum() / (2 * np.pi * r * x[:, 8].max())
                     if round_share >= 0.75:

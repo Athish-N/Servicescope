@@ -28,5 +28,7 @@ You need three things. Fill them in and run the analysis (command at the bottom)
 
 Rows whose revision is EXAMPLE are ignored.
 
-Run:
-  python -m core.validate analyze --score-a assemblies/output/score_revA.json --score-b assemblies/output/score_revB.json --experts validation/expert_scores.csv --trials validation/timed_trials.csv --truth validation/obstruction_truth.csv --out validation/validation_report.json
+First analyse both versions with the current program, so that no old results are used:
+  python -m core.pipeline compare assemblies/output/appliance_revA.step assemblies/output/appliance_revB.step --bom-a assemblies/output/bom_revA.csv --bom-b assemblies/output/bom_revB.csv --out runs/AB
+Then run:
+  python -m core.validate analyze --score-a runs/AB/A/appliance_revA_score.json --score-b runs/AB/B/appliance_revB_score.json --experts validation/expert_scores.csv --trials validation/timed_trials.csv --truth validation/obstruction_truth.csv --out validation/validation_report.json

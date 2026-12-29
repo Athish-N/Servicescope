@@ -104,7 +104,7 @@ def preflight(parts, note, limits, extension=".step"):
                     for p in parts), reverse=True)
     if len(sizes) > 1 and sizes[0] / sizes[1] < L["housing"]["warn_ratio"]:
         add("housing", "warn", "no single part is clearly the housing. Check which part is the "
-            "fixed base and pass it with --fixed NAME.")
+            "base that stays in place (command line: --fixed NAME).")
 
     # 8. what can be scored (only when categories are known)
     cats = [p.get("category") for p in parts]

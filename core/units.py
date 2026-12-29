@@ -118,13 +118,26 @@ def join_units(parts):
 
 def load_for_bom(step, bom, tol=0.1, shapes=False):
     """Load an assembly for a parts list written by an earlier run, which may list joined units."""
-    from core.loader import load_assembly, read_bom
-    rows = read_bom(bom)
+    from core.loader import load_assembly
     parts, _ = load_assembly(step, bom, tol=tol, shapes=shapes)
-    if set(rows) - {p.name for p in parts}:
+    return join_listed(parts, bom)[0]
+
+
+def join_listed(parts, bom):
+    """Join bought-in units when the parts list names them. Returns (parts, rows that match no part)."""
+    from core.loader import _match_bom, read_bom
+    rows = read_bom(bom)
+    unused = lambda ps: set(rows) - {_match_bom(p.name, rows) for p in ps}
+    left = unused(parts)
+    if left:
+        kept, order = [p.bom for p in parts], [p.idx for p in parts]
         for p in parts:
             p.bom = {}
-        parts, _ = join_units(parts)
-        for p in parts:
-            p.bom = rows.get(p.name, {})
-    return parts
+        joined, units = join_units(parts)
+        if units and len(unused(joined)) < len(left):
+            for p in joined:
+                p.bom = rows.get(_match_bom(p.name, rows), {})
+            return joined, sorted(unused(joined))
+        for p, b, i in zip(parts, kept, order):
+            p.bom, p.idx = b, i
+    return parts, sorted(left)

@@ -225,9 +225,10 @@ def parse_response(text):
 
 
 def _material(m):
+    from core.loader import is_lithium
     m = str(m or "").strip()
     low = m.lower().replace(" ", "")
-    if "li" in low and "ion" in low or "lipo" in low:
+    if is_lithium(m):
         return "Li-ion"
     if low == "fr4" or low == "fr-4":
         return "FR4"

@@ -7,6 +7,7 @@ Upload a CAD assembly, check the parts the tool was unsure about, get the score.
 Results are kept in the 'runs' folder.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -42,10 +43,13 @@ TYPES = {
     "cable": ("Cable to score", {"category": "component", "fastener_type": "cable"}),
     "structure": ("Housing or bracket", {"category": "structure", "fastener_type": ""}),
     "screw": ("Screw", {"category": "fastener", "fastener_type": "screw"}),
+    "nut": ("Nut", {"category": "fastener", "fastener_type": "nut"}),
+    "washer": ("Washer", {"category": "fastener", "fastener_type": "washer"}),
     "clip": ("Clip", {"category": "fastener", "fastener_type": "clip"}),
     "rivet": ("Rivet", {"category": "fastener", "fastener_type": "rivet"}),
     "adhesive": ("Glued item", {"category": "other", "fastener_type": "adhesive"}),
     "soldered": ("Soldered to a board", {"category": "other", "fastener_type": "soldered"}),
+    "pressed": ("Pressed-in insert", {"category": "other", "fastener_type": "pressed"}),
     "other": ("Other loose part", {"category": "other", "fastener_type": ""}),
     "unknown": ("Not sure", {"category": "unknown", "fastener_type": ""}),
 }
@@ -132,11 +136,13 @@ def index():
 
 @app.post("/run")
 def run():
-    f = request.files.get("step")
+    f, against = request.files.get("step"), request.form.get("against", "")
+    first = _finished(against)
     ext = Path(f.filename).suffix.lower() if f and f.filename else ""
     if ext not in LIMITS["file"]["allowed_extensions"]:
         return render_template("index.html", limits=LIMITS["parts"],
-                               error="Choose a STEP file (.step or .stp)."), 400
+                               error="Choose a STEP file (.step or .stp).",
+                               against=against if first else "", first=first), 400
     job_id = uuid.uuid4().hex[:10]
     folder = _folder(job_id)
     folder.mkdir(parents=True)
@@ -149,8 +155,8 @@ def run():
         request.files["bom"].save(bom)
     if request.files.get("service") and request.files["service"].filename:
         request.files["service"].save(folder / SERVICE)
-    if _finished(request.form.get("against", "")):
-        (folder / PARTNER).write_text(request.form["against"], encoding="utf-8")
+    if first:
+        (folder / PARTNER).write_text(against, encoding="utf-8")
     use_ai = bool(request.form.get("ai"))
     job = JOBS[job_id] = {"state": "running", "pct": 1, "message": "Starting", "name": step.name}
 
@@ -216,10 +222,19 @@ def confirm(job_id):
     if job["state"] == "running":
         return jsonify(error="Still working on this file."), 409
     data = request.get_json()
-    edits = {}
+    if not isinstance(data, dict) or not isinstance(data.get("types") or {}, dict):
+        abort(400)
+    edits, row_of = {}, {r["instance"]: r for r in job["prep"].rows}
     for name, t in (data.get("types") or {}).items():
-        if t in TYPES and t != "unknown":
+        if not isinstance(t, str) or t not in TYPES or name not in row_of:
+            continue
+        now = row_of[name]
+        if t == _type_of(now) and t != "unknown":      # confirmed as it is: keep every detail
+            edits[name] = {k: now.get(k) or "" for k in TYPES[t][1]}
+        else:
             edits[name] = dict(TYPES[t][1])
+            if now.get("material") == "Li-ion" and t != "battery":
+                edits[name]["material"] = "not lithium"
     pipeline.apply_edits(job["prep"], edits, _folder(job_id), LEARNED)
     fixed = data.get("fixed")
     _score(job_id, fixed if fixed in {p.name for p in job["prep"].parts} else None)
@@ -264,9 +279,12 @@ def fix(job_id):
         abort(404)
     step, bom, fixes = folder / s["input"], folder / s["files"]["bom"], folder / "autofix.json"
     common = [step, "--bom", bom, "--fixed", s["fixed"][0]]
+    if (folder / SERVICE).is_file():
+        common += ["--service", folder / SERVICE]
     for cmd in (["core.autofix", *common, "--out", fixes],
                 ["core.applyfix", *common, "--fixes", fixes, "--out", folder / "fix"]):
-        r = subprocess.run([sys.executable, "-m", *map(str, cmd)], cwd=ROOT, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-m", *map(str, cmd)], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         if r.returncode:
             last = (r.stderr.strip().splitlines() or ["it failed"])[-1]
             return "Auto-fix: " + last, 200, {"Content-Type": "text/plain"}

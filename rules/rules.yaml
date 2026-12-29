@@ -57,6 +57,7 @@ tools:                              # fastener drive -> tool
   Phillips: "Phillips screwdriver"
   Torx: "Torx driver"
   Hex: "hex key"
+  slotted: "flat screwdriver"
   security: "security bit"
   none: "hands / pry tool"
 

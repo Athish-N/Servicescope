@@ -30,7 +30,8 @@ from core.tilt import way_out
 DIR_NAME = {v: k for k, v in AXES.items()}
 MESH_TOL_MM = 0.1           # default tessellation tolerance (see loader.to_mesh)
 SNAP_LIP_MM, SNAP_TRAVEL_MM = 1.0, 3.0
-MAX_TILT_TRIES = 20         # parts tried per file in core/tilt.py     # a housing lip no wider than this, passed within this travel, is a snap fit
+                            # ^ a housing lip no wider than this, passed within this travel, is a snap fit
+MAX_TILT_TRIES = 20         # parts tried per file in core/tilt.py
 PRESS_FIT_MM = 0.5          # overlaps up to this are treated as a tight fit, and reported
 TRAVELS_WITH_SCREW = ("nut", "washer")    # come away together with the screw they sit on
 TRAVELS_WITH_HOST = ("adhesive", "soldered", "pressed")
@@ -368,12 +369,16 @@ def soldered_to(attached, parts):
 
 def find_locking(parts, G):
     """locking[part] = fasteners that hold it. A nut or washer on a screw counts as that screw."""
-    rides = {a for a, h in find_attached(parts, G).items() if G.nodes[a]["category"] == "fastener"}
+    rides = {a: h for a, h in find_attached(parts, G).items() if G.nodes[a]["category"] == "fastener"}
     fasteners = [n for n, d in G.nodes(data=True) if d["category"] == "fastener" and n not in rides]
     holds = {}
     for f in fasteners:
         for q in G.nodes[f].get("fastens", []):
             holds.setdefault(q, []).append(f)
+    for a, screw in rides.items():
+        for q in G.nodes[a].get("fastens", []):
+            if screw not in holds.setdefault(q, []) and G.nodes[screw]["category"] == "fastener":
+                holds[q].append(screw)
     return {p.name: holds.get(p.name, []) for p in parts if p.category != "fastener"}
 
 

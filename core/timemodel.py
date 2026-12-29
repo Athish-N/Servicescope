@@ -92,7 +92,8 @@ def loo_error(X, y, rule):
 def train(keys, X, y, rule, train_revs=None, test_revs=None, min_items=MIN_ITEMS):
     """Returns (model or None, report dict)."""
     revs = np.array([k[0] for k in keys])
-    tr = np.isin(revs, [r.upper() for r in train_revs]) if train_revs else np.ones(len(keys), bool)
+    test = np.isin(revs, [r.upper() for r in test_revs or []])
+    tr = (np.isin(revs, [r.upper() for r in train_revs]) if train_revs else np.ones(len(keys), bool)) & ~test
     rep = {"items_total": len(keys), "items_train": int(tr.sum()),
            "rule_mape_train": mape(rule[tr], y[tr]) if tr.any() else None}
     if tr.sum() < min_items:
@@ -110,7 +111,7 @@ def train(keys, X, y, rule, train_revs=None, test_revs=None, min_items=MIN_ITEMS
     model = _fit(X[tr], y[tr] - rule[tr])
     rep["status"] = "TRAINED"
     if test_revs:
-        te = np.isin(revs, [r.upper() for r in test_revs])
+        te = test
         if te.any():
             corr = [correct(rule[i], float(model.predict(X[i:i + 1])[0])) for i in np.where(te)[0]]
             rep["holdout_items"] = int(te.sum())

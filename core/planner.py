@@ -51,11 +51,8 @@ class Planner:
 
     def _blockers(self, table, name, d):
         """Blockers after mapping attached parts to their host. None = the way is shut for good."""
-        out = {self.host.get(q, q) for q in table[name][d] if q not in self.cables} - {name}
+        out = {self.host.get(q, q) for q in table[name][d]} - self.cables - {name}     # nor a label on a cable
         return None if any(q in self.fixed or q not in self.matrix for q in out) else out
-
-    def effective_blockers(self, name, direction):
-        return {self.host.get(q, q) for q in self.matrix[name][direction]} - {name}
 
     def _solve(self):
         names = sorted(self.matrix)
@@ -199,7 +196,16 @@ class Planner:
             if inner and target in members:
                 steps.append({"part": base, "direction": d, "was_blocked_by": sorted(blk), "n": len(steps) + 1,
                               "with": [], "module": sorted(members)})
-                steps += [{**s, "n": len(steps) + k} for k, s in enumerate(inner, 1)]
+                # cables that lead out of the module are unplugged before it is lifted
+                out = list(dict.fromkeys(c for m in members for c in self.plugged.get(m, [])
+                                         if c not in loose and c not in members))
+                if out:
+                    steps[-1]["unplug"] = out
+                    loose |= set(out)
+                for s in inner:
+                    s = {**s, "n": len(steps) + 1}
+                    left = [c for c in s.pop("unplug", []) if c not in loose]
+                    steps.append({**s, "unplug": left} if left else s)
                 done |= set(members)
                 continue
             rest = sorted(set(members) - {lead})

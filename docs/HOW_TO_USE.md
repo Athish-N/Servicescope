@@ -31,7 +31,9 @@ LABEL,Rating label,other,Paper,adhesive,,
 | `fastener` | Screws, clips and rivets |
 | `other` | Labels, pads, feet and parts soldered to a board |
 
-Always give the battery's material as `Li-ion` if it is a lithium battery. The safety rules depend on it.
+Always give the battery's material as `Li-ion` if it is a lithium battery. The safety rules depend on it. Other usual spellings, such as `LiPo 3.7V`, also work.
+
+Save the list as CSV, not as an Excel workbook. The tool tells you about parts listed twice with different details and rows that match no part.
 
 ### Service records
 
@@ -42,7 +44,7 @@ BATTERY,10.8
 BATTERY,12.1
 ```
 
-A component's own repair times replace the estimate once it has at least three records.
+A component's own repair times replace the estimate once it has at least three records. The middle value (median) is used. Times of zero or less are ignored.
 
 ## 2. Start the web page
 
@@ -69,7 +71,7 @@ To try it out, use `appliance_revA.step` and `bom_revA.csv` from `assemblies/out
 If the tool is unsure about any part, it shows a list before scoring.
 
 1. If the suggested type is right, tick **Correct**.
-2. If it is wrong, choose the right type from the menu.
+2. If it is wrong, choose the right type from the menu. If you don't know, choose **Not sure**.
 3. Check **Base that stays in place**. This is the part that everything else is removed from.
 4. Select **Calculate score**.
 
@@ -145,6 +147,8 @@ Open `runs/AB/dashboard.html` to see the comparison.
 |---|---|
 | The file is rejected | Read the reason on the page. The usual cause is a model exported as one merged solid. Export it again as an assembly |
 | None of the names in the parts list match | Use the part names from the CAD file under `instance` |
+| "... is an Excel workbook" | In Excel, choose Save as > CSV and use that file |
+| "The criteria weights add up to ..." | Someone changed `rules/rules.yaml`. The eight weights must add up to 1 |
 | "Every direction is blocked by the fixed base" | Choose a different base in the part list. If the housing is drawn as one closed solid, nothing inside it can come out |
 | "Parts hold each other in place" | Check for cables. Mark each one as a cable, because the tool treats other parts as rigid |
 | The score looks too high | Check that the CAD file contains the screws. Without them, the product looks easier to repair than it is |

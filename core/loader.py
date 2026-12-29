@@ -16,6 +16,7 @@ import io
 import json
 import pickle
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,7 @@ import numpy as np
 import trimesh
 
 from core import stepread
+from core.classify import name_rule
 
 CACHE = Path(__file__).resolve().parent.parent / "runs" / ".cache"
 CACHE_VERSION, CACHE_FILES = 2, 12
@@ -94,6 +96,44 @@ def diagnose_step(path):
 
 # ---------------------------------------------------------------- BOM
 CATEGORIES = ("structure", "component", "fastener", "other", "unknown")
+SAME_WORD = {"structures": "structure", "structural": "structure", "components": "component", "fasteners": "fastener",
+             "others": "other"}
+FASTENER_WORDS = [(r"glue|adhesive|tape", "adhesive"), (r"solder", "soldered"), (r"press|insert", "pressed"),
+                  (r"screw|bolt|stud", "screw"), (r"washer", "washer"), (r"\bnuts?\b", "nut"), (r"rivet", "rivet"),
+                  (r"snap", "snap"), (r"clip|latch", "clip"), (r"cable|wire", "cable")]
+DRIVES = [(r"security|tamper", "security"), (r"torx|^t ?\d+$|star", "Torx"), (r"phillips|philips|cross|^ph ?\d$", "Phillips"),
+          (r"hex|allen|socket", "Hex"), (r"slot|flat", "slotted"), (r"^(none|no|-|n/?a)$", "none")]
+LITHIUM = re.compile(r"\bli[\s\-]?(ion|po|poly|polymer|fepo4|mn|co)\b|\blithium|\blifepo4\b|\blipo\b|^nmc$", re.I)
+
+
+def is_lithium(text):
+    """True for every usual way to write a lithium battery (Li-ion 18650, LiPo 3.7V, Lithium polymer ...)."""
+    return bool(LITHIUM.search(text or "")) and not re.search(r"\b(not|non|no)\b", text, re.I)
+
+
+def names_battery(text):
+    """True if the text says that this part IS a battery, not a battery connector or holder."""
+    if not re.search(r"batter|accu\b|akku|18650|lipo|\bli[\s_\-]?ion\b", text or "", re.I):
+        return False
+    rule = name_rule(re.sub(r"(?<=[A-Za-z])\d+", "", text))
+    return rule is None or rule["material"] == "Li-ion"
+
+
+def read_table(path):
+    """Rows of a csv file as written by Excel: any usual encoding, comma, semicolon or tab."""
+    raw = Path(path).read_bytes()
+    if raw[:4] == b"PK\x03\x04":
+        raise ValueError(f"{Path(path).name} is an Excel workbook. In Excel choose Save as > CSV and use that file")
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16", "replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", "replace")
+    first = text.splitlines()[0] if text.strip() else ""
+    delim = max([",", ";", "\t"], key=first.count)
+    return list(csv.DictReader(io.StringIO(text, newline=None), delimiter=delim))
 
 
 def clean_row(row):
@@ -102,18 +142,25 @@ def clean_row(row):
     note = None
     for k in ("category", "fastener_type"):
         r[k] = r.get(k, "").lower()
+    r["category"] = SAME_WORD.get(r["category"], r["category"])
+    r["fastener_type"] = next((t for pat, t in FASTENER_WORDS if re.search(pat, r["fastener_type"])), r["fastener_type"])
+    size = re.match(r"m\s*(\d+(?:[.,]\d+)?)", r.get("fastener_size", ""), re.I)
+    if size:                                           # "M3x14" and "m3" are both M3
+        r["fastener_size"] = f"M{float(size[1].replace(',', '.')):g}"
+    if r.get("drive"):
+        r["drive"] = next((d for pat, d in DRIVES if re.search(pat, r["drive"], re.I)), r["drive"])
     if r["category"] not in CATEGORIES:
         r["category"] = "unknown"
     name = r.get("instance", "")
-    if r["category"] == "fastener" and r["fastener_type"] in ("adhesive", "soldered"):
-        # a label or pad holds nothing: it travels with the part it is stuck to
+    if r["category"] == "fastener" and r["fastener_type"] in ("adhesive", "soldered", "pressed"):
+        # a label, pad or insert holds nothing: it travels with the part it is stuck to
         r["category"] = "other"
     if r["category"] in ("structure", "component") and (r["category"], r["fastener_type"]) != ("component", "cable"):
         r["fastener_type"] = ""
-    mat = re.sub(r"[^a-z0-9]", "", r.get("material", "").lower())
-    if re.fullmatch(r"(li|lithium)(ion|po|polymer|ionpolymer)?(battery|cell|pack)?|lipo|lifepo4|nmc", mat):
+    if is_lithium(r.get("material")):
         r["material"] = "Li-ion"
-    elif not mat and r["category"] == "component" and re.search(r"batter|accu\b|18650|lipo", name, re.I):
+    elif not r.get("material") and r["category"] == "component" and (
+            names_battery(name) or (not name_rule(name) and names_battery(r.get("description")))):
         r["material"] = "Li-ion"
         note = f"{name}: battery type not given, assumed lithium so the safety rules apply"
     return r, note
@@ -123,17 +170,18 @@ def read_bom(path, notes=None):
     """Return {instance_name: row_dict}. Empty dict if no BOM is given."""
     if not path:
         return {}
-    raw = Path(path).read_bytes()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("cp1252", "replace")
-    first = text.splitlines()[0] if text.strip() else ""
-    delim = max([",", ";", "\t"], key=first.count)
     rows = {}
-    for raw_row in csv.DictReader(io.StringIO(text), delimiter=delim):
+    for raw_row in read_table(path):
         row, note = clean_row(raw_row)
         if not row.get("instance"):
+            continue
+        first = rows.get(row["instance"])
+        if first:                                      # listed twice: only a problem when the rows disagree
+            if any((first.get(k) or "") != (row.get(k) or "") for k in
+                   ("category", "fastener_type", "fastener_size", "drive", "material")):
+                first.update(review="yes", reason="listed twice in your BOM with different details; the first row is used")
+                if notes is not None:
+                    notes.append(f"{row['instance']} is listed twice in the BOM with different details; the first row is used")
             continue
         rows[row["instance"]] = row
         if note and notes is not None:
@@ -185,7 +233,7 @@ def _read_leaves(step_path, tol, shapes):
         leaves = stepread.read(step_path, tol)
     try:
         CACHE.mkdir(parents=True, exist_ok=True)
-        part = file.with_suffix(".tmp")
+        part = file.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")       # two runs may read the same file
         part.write_bytes(pickle.dumps(leaves, protocol=5))
         part.replace(file)
         for old in sorted(CACHE.glob("*.pkl"), key=lambda f: -f.stat().st_mtime)[CACHE_FILES:]:
@@ -227,11 +275,11 @@ def load_assembly(step_path, bom_path=None, tol=0.1, shapes=False):
     used_bom = set()
     for name, leaf in named:
         # keep names unique
-        if name in seen:
-            seen[name] += 1
-            name = f"{name}#{seen[name]}"
-        else:
-            seen[name] = 1
+        stem = name
+        while name in seen:
+            seen[stem] += 1
+            name = f"{stem}#{seen[stem]}"
+        seen[name] = 1
         g, M = leaf["geom"], leaf["matrix"]
         faces = g["faces"] if np.linalg.det(M[:3, :3]) > 0 else g["faces"][:, ::-1]
         mesh = trimesh.Trimesh(g["verts"] @ M[:3, :3].T + M[:3, 3], faces, process=False)

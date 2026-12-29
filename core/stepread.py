@@ -13,6 +13,7 @@ import os
 import re
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import numba as nb
@@ -455,13 +456,16 @@ def read(path, tol=0.1, workers=None, shapes=False):
             except ValueError:
                 source, jobs = path, []
         if jobs:
-            with ProcessPoolExecutor(workers) as pool:
-                running = [pool.submit(_read_solids, (f, tol, tmp)) for f in jobs]
-                leaves = _tree(source)
+            got = {}
+            try:
+                with ProcessPoolExecutor(workers) as pool:
+                    running = [pool.submit(_read_solids, (f, tol, tmp)) for f in jobs]
+                    leaves = _tree(source)
+                    for x in running:
+                        for k, g in x.result():
+                            got.setdefault(k, []).append(g)
+            except BrokenProcessPool:                        # a worker ran out of memory: read it the normal way
                 got = {}
-                for x in running:
-                    for k, g in x.result():
-                        got.setdefault(k, []).append(g)
             solids = {k: _merge(g, weld=True) for k, g in got.items() if len(g) == pieces[k]}
             if len(solids) < len(pieces):                    # something did not survive the split
                 leaves, solids, jobs = _tree(path), {}, []

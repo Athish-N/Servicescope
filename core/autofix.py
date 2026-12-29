@@ -19,13 +19,13 @@ from core.clearance import evaluate_clearance, part_data
 from core.contacts import build_contact_graph, graph_to_dict
 from core.units import load_for_bom
 from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, plan_all, soldered_to, stays_with
-from core.scoring import score_assembly
+from core.scoring import _read_service, score_assembly
 
 MAX_TRIES = 60     # full re-analyses; the parts that block most components are tried first
 MARGIN_MM = 2.0   # gap left between the moved part and the part it was covering
 
 
-def analyse(parts, rules, fixed):
+def analyse(parts, rules, fixed, service=None):
     """Same stages as the pipeline, on parts already in memory."""
     G = build_contact_graph(parts, tol=0.1)
     contacts = graph_to_dict(G, 0.1)
@@ -37,13 +37,13 @@ def analyse(parts, rules, fixed):
     matrix = build_blocking_matrix(parts, base, set(attached), verbose=False, carried=carried,
                                    riders=soldered_to(attached, parts))
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
-    plans = plan_all([p.name for p in parts if p.category == "component"], parts, matrix, base, attached, locking,
+    plans = plan_all([p.name for p in parts if p.category == "component" and p.name not in base], parts, matrix, base, attached, locking,
                      centers, carried, find_plugged(parts, G))
     removal = {"fixed": sorted(fixed), "attached": attached, "matrix": matrix, "plans": plans}
     clear = evaluate_clearance(part_data(parts), removal, rules)
     info = {p.name: {"category": p.category, "bom": p.bom, "bounds": p.bounds.tolist()}
             for p in parts}
-    rep = score_assembly(info, plans, contacts, rules, sorted(fixed), attached, {}, {},
+    rep = score_assembly(info, plans, contacts, rules, sorted(fixed), attached, {}, service or {},
                          clear["fasteners"])
     return rep, plans, locking, attached
 
@@ -77,8 +77,8 @@ def shifted(parts, moving, axis, dist):
     return new
 
 
-def find_fixes(parts, rules, fixed):
-    base, plans, locking, attached = analyse(parts, rules, fixed)
+def find_fixes(parts, rules, fixed, service=None):
+    base, plans, locking, attached = analyse(parts, rules, fixed, service)
     base_scored = {n for n, r in base["parts"].items() if r["final_score"] is not None}
     if base["product"]["final_score"] is None:
         return base, []
@@ -121,7 +121,7 @@ def find_fixes(parts, rules, fixed):
                 tries += 1
                 if tries > MAX_TRIES:
                     break
-                rep, _, new_locking, _ = analyse(new, rules, fixed)
+                rep, _, new_locking, _ = analyse(new, rules, fixed, service)
                 if len(new_locking.get(blocker, [])) != len(locking.get(blocker, [])):
                     continue                                       # lost a screw
                 scored = {n for n, r in rep["parts"].items() if r["final_score"] is not None}
@@ -152,6 +152,7 @@ if __name__ == "__main__":
     ap.add_argument("step")
     ap.add_argument("--bom", required=True)
     ap.add_argument("--fixed", default=None, help="part that stays in place (default: the largest)")
+    ap.add_argument("--service", default=None, help="service records, as used for the original score")
     ap.add_argument("--out", default="runs/autofix.json")
     args = ap.parse_args()
 
@@ -162,7 +163,7 @@ if __name__ == "__main__":
     _, housing = ai_classify.analyze_parts(infos)
 
     print("Trying design moves (this can take a few minutes)...")
-    base, results = find_fixes(parts, rules, {args.fixed or housing})
+    base, results = find_fixes(parts, rules, {args.fixed or housing}, _read_service(args.service))
     print(f"\nCurrent product score: {base['product']['final_score']}")
     if not results:
         print("No move improves the score.")

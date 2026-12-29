@@ -15,10 +15,11 @@ Run from the servicescope folder:
       --rules rules/rules.yaml --out assemblies/output/score_revA.json
 """
 import argparse
-import csv
 import hashlib
 import json
+import math
 import re
+import statistics
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,23 @@ import yaml
 
 CRITERIA = ["access", "step_count", "fastener_complexity", "replaceability",
             "repair_time", "ergonomics", "modularity", "safety"]
+
+
+def check_rules(rules):
+    """Stops the analysis when rules.yaml was edited in a way that would give meaningless scores."""
+    W = rules.get("criteria_weights") or {}
+    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
+    if set(W) != set(CRITERIA):
+        raise ValueError(f"rules.yaml: criteria_weights must list exactly these criteria: {', '.join(CRITERIA)}")
+    if not all(number(x) for x in W.values()):
+        raise ValueError("rules.yaml: every weight must be a number of 0 or more")
+    if abs(sum(W.values()) - 1) > 1e-6:
+        raise ValueError(f"rules.yaml: the criteria weights add up to {sum(W.values()):g}. They must add up to 1")
+    if not all(number(x) for x in (rules.get("component_weights") or {}).values()):
+        raise ValueError("rules.yaml: every component weight must be a number of 0 or more")
+    for group, key in (("step_count", "full_scale_steps"), ("repair_time", "target_max_min")):
+        if not number(rules[group][key]) or rules[group][key] == 0:
+            raise ValueError(f"rules.yaml: {group}.{key} must be more than 0")
 
 
 def _sha(path):
@@ -51,7 +69,7 @@ def _few(items, n=3):
 
 def _tool_name(rules, drive, size):
     """Driver name including its size, so M3 and M4 screws count as different bits."""
-    base = rules["tools"].get(drive, "hands / pry tool")
+    base = rules["tools"].get(drive) or f"{drive} driver"
     code = rules.get("tool_size", {}).get(drive, {}).get(size, "")
     return f"{base} {code}".strip()
 
@@ -279,7 +297,8 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
         R = rules["modularity"]
         nbrs = {n for n in contacts["adj"].get(name, [])
                 if cat(n) != "fastener" and n not in attached}
-        direct = [n for n in contacts["fastens"] if name in contacts["fastens"][n]]
+        # a screw with its washer and nut is one fastener
+        direct = {attached.get(n, n) for n in contacts["fastens"] if name in contacts["fastens"][n]}
         sc = _clamp(100 - R["per_extra_interface"] * max(0, len(nbrs) - 1)
                     - R["per_direct_fastener"] * len(direct))
         crit["modularity"] = {"score": sc, "why": (
@@ -311,9 +330,9 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
 
     # deterministic safety gate
     gate = rules["safety"]["gate"]
-    final, gate_hit = weighted, False
+    final, gate_hit = round(weighted, 1), False
     if gate["enabled"] and violations:
-        final, gate_hit = min(weighted, gate["cap"]), True
+        final, gate_hit = min(final, gate["cap"]), True
 
     # recommendations
     recs = []
@@ -359,6 +378,7 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
 def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None,
                    service=None, clearance=None, time_fix=None):
     """info: {name: {category, bom, bounds}}, plans: removal.json['plans']."""
+    check_rules(rules)
     adj, fastens = {}, {}
     for e in contacts_json["edges"]:
         adj.setdefault(e["a"], []).append(e["b"])
@@ -406,7 +426,7 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
 
     cw = rules.get("component_weights") or {}
     product, band = None, "Not analysed"
-    if ok:
+    if ok and sum(cw.get(n, 1.0) for n in ok) > 0:
         tot = sum(cw.get(n, 1.0) for n in ok)
         product = round(sum(cw.get(n, 1.0) * p["final_score"] for n, p in ok.items()) / tot, 1)
         band = next(b["label"] for b in rules["bands"] if product >= b["min"])
@@ -490,20 +510,21 @@ def _read_service(path):
     """csv columns: part, minutes [, source, date, ticket]. Several rows per part are summarised."""
     if not path:
         return {}
+    from core.loader import read_table
     rows = {}
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        for r in csv.DictReader(f):
-            r = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
-            try:
-                m = float(r["minutes"].replace(",", "."))
-            except (KeyError, ValueError):
-                continue
+    for r in read_table(path):
+        r = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items() if not isinstance(v, list)}
+        try:
+            m = float(r["minutes"].replace(",", "."))
+        except (KeyError, ValueError):
+            continue
+        if m > 0 and math.isfinite(m):
             rows.setdefault(r.get("part", "").upper(), []).append((m, r))
     out = {}
     for part, lst in rows.items():
         mins = [m for m, _ in lst]
         out[part] = {"n_records": len(mins), "mean_min": round(sum(mins) / len(mins), 2),
-                     "median_min": round(sorted(mins)[len(mins) // 2], 2),
+                     "median_min": round(statistics.median(mins), 2),
                      "sources": sorted({r.get("source") or Path(path).name for _, r in lst}),
                      "tickets": [r["ticket"] for _, r in lst if r.get("ticket")][:10]}
     return out
@@ -530,7 +551,6 @@ if __name__ == "__main__":
     removal = json.loads(Path(args.removal).read_text(encoding="utf-8"))
     contacts = json.loads(Path(args.contacts).read_text(encoding="utf-8"))
     rules = yaml.safe_load(Path(args.rules).read_text(encoding="utf-8"))
-    assert abs(sum(rules["criteria_weights"].values()) - 1.0) < 1e-6, "weights must add up to 1"
 
     clearance = None
     if args.clearance:

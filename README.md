@@ -129,7 +129,10 @@ Two tests need downloaded sample models that are not included here, so they are 
 
 ## Current limits
 
-- **Not validated yet.** Weights and repair times are engineering estimates, not checked against real repairs.
+- **Not validated yet.** This is a working prototype. Weights, repair times and safety limits are engineering estimates, not checked against real repairs or expert ratings.
+- **CAD files without screws score too high.** The tool warns you and lowers the confidence.
+- **Part identification can be wrong,** especially without a parts list. Check the battery and the main components.
+- **Very large products are less reliable.** Some removal orders in the 1,414-part printer have more than 150 steps.
 - Only STEP assemblies with 3 to 4,000 separate parts are supported. The largest one tested has 1,414.
 - Parts are removed in straight lines. If that fails, the tool tries shifting and tilting, or lifting out a whole module. Mechanisms drawn with parts sealed inside one solid housing still cannot be analysed.
 - There is no product score when fewer than half of the components could be analysed.

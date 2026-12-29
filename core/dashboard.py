@@ -118,7 +118,12 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None):
         out.append(f'<tr><td>{escape(n)}</td><td class="n">{_show(d["a"])}</td><td class="n">{_show(d["b"])}</td>'
                    f'<td>{_delta_bar(d["delta"])}</td><td class="n">{_show(d["steps"][0])} &rarr; {_show(d["steps"][1])}</td>'
                    f'<td class="n">{_show(d["minutes"][0])} &rarr; {_show(d["minutes"][1])}</td><td>{gate}</td></tr>')
-    out.append('</table></div>')
+    out.append('</table>')
+    for key, label in (("only_in_a", "A"), ("only_in_b", "B")):
+        if c[key]:
+            out.append(f'<p>Only in revision {label}, so not compared, but part of its product score: '
+                       f'{escape(", ".join(c[key]))}</p>')
+    out.append('</div>')
 
     # criteria that moved
     moved = {n: d for n, d in c["parts"].items() if any(abs(v) > 0.05 for v in d["criteria_delta"].values())}
