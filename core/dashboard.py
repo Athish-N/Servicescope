@@ -16,7 +16,13 @@ import json
 from html import escape
 from pathlib import Path
 
-from core.compare import compare, CRITERIA
+import yaml
+
+from core.compare import compare, label as name_of
+from core.scoring import _sha
+from core.sensitivity import winner
+
+RULES = Path(__file__).resolve().parent.parent / "rules" / "rules.yaml"
 
 CSS = """
 :root{--bg:#f6f8fa;--card:#fff;--line:#d8dee4;--text:#1f2328;--mute:#656d76;--good:#1a7f37;--bad:#cf222e;--blue:#0969da}
@@ -27,7 +33,7 @@ CSS = """
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
 .big{font-size:34px;font-weight:650;line-height:1.1}.mute{color:var(--mute)}.good{color:var(--good)}.bad{color:var(--bad)}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:600;font-size:12px}
-td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;position:relative}.bar i{display:block;height:100%;background:var(--blue)}
 .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--line)}
 .pill.gate{background:var(--bad);color:#fff}
@@ -50,6 +56,10 @@ def _cls(x):
     if x is None:
         return "mute"
     return "good" if x > 0.05 else ("bad" if x < -0.05 else "mute")
+
+
+def _tone(safety):
+    return {"PASS": "good", "FAIL": "bad"}.get(safety, "mute")
 
 
 def _show(x):
@@ -79,30 +89,86 @@ def page(title, body):
             f'<style>{CSS}</style></head><body>{body}</body></html>')
 
 
-def fix_card(fixes, step_file=None):
-    """What auto-fix found (core/autofix.py): the moves, what to check, and why other parts stay."""
+def fix_card(fixes, step_file=None, made=None, rebuilt=None):
+    """What auto-fix found (core/autofix.py, core/fixes.py): the change made here, all others with their verdict, and
+    what was refused. made: the fix picked from the list; None = the moves. rebuilt: score of the exported file."""
     from core.autofix import describe
+    from core.fixes import TITLES
     li = lambda xs: "<ul>" + "".join(f"<li>{x}</li>" for x in xs) + "</ul>"
-    out = ['<h2>Suggested moves</h2><div class="card">']
-    if fixes["moves"]:
+    files = ('<p><a class="btn" href="{0}" download>Download the changed STEP file</a><a class="btn" href="change_list.csv" download>Change list</a>'
+             '<a class="btn" href="fixed_design_bom.csv" download>New parts list</a></p>'
+             '<p>This file is not ready to build. Do the checks above in CAD first, such as the mounting points.</p>')
+    mark = {"change": "To do", "unknown": "Open", "ok": "Checked"}
+    out = [f'<h2>{"Change made" if made else "Suggested moves"}</h2><div class="card">']
+    if made:
+        out.append(f'<p><b>{escape(made["summary"])}</b><br>{_verdict(made["verdict"])}</p><p>{_saved(made)}</p>'
+                   + li(f'{mark[c["result"]]}: {escape(c["text"])}' for r in mark for c in made["checks"] if c["result"] == r)
+                   + '<p>Drawings to change: ' + "; ".join(f'{escape(c["part"])} ({escape(c["change"])})' for c in made["change_list"]) + "</p>")
+        if rebuilt is not None and made["score"][1] is not None and abs(rebuilt - made["score"][1]) > 0.3:
+            out.append(f'<p class="bad">The exported file scores {rebuilt}, not {made["score"][1]} as expected. Do not use it before you know why.</p>')
+        if step_file:
+            out.append(files.format(escape(step_file)))
+    elif fixes["moves"]:
         out.append(f'<p><b>Score now: {fixes["score"]}. Reachable with these moves: {fixes["reachable"]}.</b></p>')
         for m in fixes["moves"]:
             better = [f'{escape(n)} score {c["score"][0]} &rarr; {c["score"][1]}' for n, c in m["changes"].items()]
-            out.append(f'<p>{escape(describe(m))}</p>' + li(better + [f"Check: {escape(c)}" for c in m["checks"]]))
+            out.append(f'<p>{escape(describe(m))}{"<br>" + _verdict(m["verdict"]) if m.get("verdict") else ""}</p>'
+                       + li(better + [f"Check: {escape(c)}" for c in m["checks"]]))
         if step_file:
-            out.append(f'<p><a class="btn" href="{escape(step_file)}" download>Download the changed STEP file</a></p>')
+            out.append(files.format(escape(step_file)))
     else:
-        out.append(f'<p><b>Score now: {_show(fixes["score"])}. No safe move improves it.</b></p>'
-                   '<p>Where a part has to stay, make the parts above it quicker to remove, for example with fewer screws.</p>')
+        out.append(f'<p><b>Score now: {_show(fixes["score"])}. No safe move improves it.</b></p>')
+    out.append("</div>")
+    listed = fixes.get("fixes") or []
+    if listed:
+        rows = "".join(f'<tr><td>{escape(TITLES[f["type"]])}</td><td>{escape(f["summary"])}<br>{_saved(f)}</td><td>{_verdict(f["verdict"])}</td>'
+                       f'<td class="n">{f["saved_s"]:g} s</td><td class="n">{len(f["change_list"])}</td><td class="n">{_show(f["score"][0])} &rarr; {_show(f["score"][1])}</td>'
+                       f'<td>{"shown above" if made and made["id"] == f["id"] else PICK.format(f["id"])}</td></tr>' for f in listed)
+        out.append('<h2>All fixes</h2><div class="card"><p class="mute">Best first: time saved per drawing that has to change. Time saved is the average '
+                   'over all components; parts repaired often count more. Each fix is judged alone.</p><div style="overflow-x:auto"><table><tr><th>Kind</th><th>Change</th><th>Verdict</th>'
+                   '<th class="n">Saved</th><th class="n">Drawings</th><th class="n">Score</th><th></th></tr>' + rows + '</table></div><p id="pickmsg" class="bad" role="alert"></p></div>' + PICK_JS)
+    out.append('<div class="card">')
     if fixes["refused"]:
-        out.append('<details><summary>Why other parts stay where they are</summary>' + li(
-            f'<b>{escape(r["part"])}</b>: {escape(r["why"])}' for r in fixes["refused"]) + '</details>')
+        out.append('<details><summary>Why other parts stay where they are, and changes that do not work</summary>' + li(
+            f'<b>{escape(r["part"])}</b>, {escape(TITLES[r.get("type", "move")].lower())}: {escape(r.get("verdict") or "")}. {escape(r["why"])}'
+            for r in fixes["refused"]) + '</details>')
     if fixes["together"]:
         out.append('<details><summary>Kept together</summary>' + li(
             f'{escape(a)} and {escape(b)}: {escape(why)}' for a, b, why in fixes["together"]) + '</details>')
-    out.append('<p class="mute">Checked: room, support, screws and distance to fans. Not checked: temperature, strength and cost. '
-               'An engineer has to approve every move.</p></div>')
+    out.append('<p class="mute">Checked: room, support, screws, distance to fans and your constraints. Not checked: temperature, strength and cost. '
+               'An engineer has to approve every change.</p></div>')
     return "".join(out)
+
+
+PICK = '<a class="btn" style="margin:0" href="#" data-pick="{0}">Make this change</a>'
+PICK_JS = """<script>
+document.querySelectorAll('[data-pick]').forEach(b => b.onclick = async e => {
+  e.preventDefault();
+  const msg = document.getElementById('pickmsg'), id = location.pathname.split('/')[2];
+  if (location.protocol === 'file:') { msg.textContent = 'Open this page from ServiceScope to do that, or run core.applyfix with --pick ' + b.dataset.pick; return; }
+  msg.className = 'mute'; msg.textContent = 'Working';
+  try {
+    let r = await fetch('/fix/' + id + '?pick=' + b.dataset.pick, {method: 'POST'}), s = await r.json();
+    while (s.state === 'running') { await new Promise(f => setTimeout(f, 700)); s = await (await fetch('/fix/' + id)).json(); }
+    if (s.state === 'done') { scrollTo(0, 0); location.reload(); return; }
+    throw new Error(s.error);
+  } catch (x) { msg.className = 'bad'; msg.textContent = 'This did not work: ' + x.message; }
+});
+</script>"""
+
+
+def _verdict(v):
+    return f'<span class="{ {"Feasible": "good", "Feasible with modifications": "good", "Infeasible": "bad"}.get(v, "mute") }">{escape(v)}</span>'
+
+
+def _saved(f):
+    """Seconds before and after for the parts that change most, and the safety result."""
+    top = sorted(f["seconds"].items(), key=lambda kv: -abs(kv[1][0] - kv[1][1]))[:3]
+    text = ", ".join(f"{escape(n)} {a:.0f} &rarr; {b:.0f} s" for n, (a, b) in top)
+    now = f["safety"][1]
+    safe = "" if not now else ' <span class="good">Clears the safety FAIL</span>' if f["safety"] == ["FAIL", "PASS"] else \
+        ' <span class="bad">Safety still FAIL</span>' if now == "FAIL" else ""
+    return f'<span class="mute">{text}</span>{safe}'
 
 
 def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
@@ -128,11 +194,17 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
     out.append('<h2>Product score</h2><div class="grid">')
     for label, rep, gates in (("Revision A", a, gate_a), ("Revision B", b, gate_b)):
         p = rep["product"]
-        g = (f'<div><span class="pill gate">safety gate: {escape(", ".join(gates))}</span></div>' if gates else "")
+        g = f'<div class="{_tone(p.get("safety"))}">Safety {escape(p["safety"])}{": " + escape(", ".join(gates)) if gates else ""}</div>' if p.get("safety") else ""
         out.append(f'<div class="card"><div class="mute">{label}</div><div class="big">{_show(p["final_score"])}</div>'
                    f'<span class="pill">{escape(p["band"])}</span>{g}</div>')
     out.append(f'<div class="card"><div class="mute">Change</div><div class="big {_cls(P["delta"])}">{_sign(P["delta"])}</div>'
                f'<div class="mute">points out of 100</div></div></div>')
+    # does the better version stay better when the team's own weights and times are changed?
+    if a["meta"].get("rules_sha256") == b["meta"].get("rules_sha256") == _sha(RULES):
+        w = winner(a, b, yaml.safe_load(RULES.read_text(encoding="utf-8")))
+        if w:
+            out.append(f'<p class="mute">With weights and times changed by 50%, B scores higher in {w["b_better"]} of '
+                       f'{w["cases"]} cases and A in {w["a_better"]}.</p>')
 
     # subsystems
     out.append('<h2>Subsystems</h2><div class="card"><table><tr><th>subsystem</th><th class="n">A</th>'
@@ -145,17 +217,12 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
     # components
     out.append('<h2>Components</h2><div class="card"><table><tr><th>component</th><th class="n">A</th>'
                '<th class="n">B</th><th style="width:22%">change</th><th class="n">steps</th>'
-               '<th class="n">minutes</th><th class="n">counts</th><th>safety gate</th></tr>')
+               '<th class="n">removal time (s)</th><th class="n">counts</th><th>safety</th></tr>')
     for n, d in c["parts"].items():
-        gate = ("&mdash;" if not any(d["gate"]) else
-                f'{"A" if d["gate"][0] else ""}{" and " if all(d["gate"]) else ""}{"B" if d["gate"][1] else ""}')
-        if d["gate"][0] and not d["gate"][1]:
-            gate = '<span class="good">cleared in B</span>'
-        elif d["gate"][1] and not d["gate"][0]:
-            gate = '<span class="bad">triggered in B</span>'
+        gate = " &rarr; ".join(f'<span class="{_tone(s)}">{escape(s)}</span>' if s else "&mdash;" for s in d["safety"])
         out.append(f'<tr><td>{escape(n)}</td><td class="n">{_show(d["a"])}</td><td class="n">{_show(d["b"])}</td>'
                    f'<td>{_delta_bar(d["delta"])}</td><td class="n">{_show(d["steps"][0])} &rarr; {_show(d["steps"][1])}</td>'
-                   f'<td class="n">{_show(d["minutes"][0])} &rarr; {_show(d["minutes"][1])}</td><td class="n">{_counts(a, b, n)}</td><td>{gate}</td></tr>')
+                   f'<td class="n">{_show(d["seconds"][0])} &rarr; {_show(d["seconds"][1])}</td><td class="n">{_counts(a, b, n)}</td><td>{gate}</td></tr>')
     out.append('</table>')
     for key, label in (("only_in_a", "A"), ("only_in_b", "B")):
         if c[key]:
@@ -169,7 +236,7 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
         out.append('<h2>Which criteria moved</h2><div class="two">')
         for n, d in moved.items():
             rows = "".join(
-                f'<tr><td>{k.replace("_", " ")}</td><td>{_delta_bar(v, 100)}</td></tr>'
+                f'<tr><td>{escape(name_of(k))}</td><td>{_delta_bar(v, 100)}</td></tr>'
                 for k, v in d["criteria_delta"].items() if abs(v) > 0.05)
             out.append(f'<div class="card"><b>{escape(n)}</b><table>{rows}</table></div>')
         out.append('</div>')
@@ -201,8 +268,8 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
     for k, lab in (("step_file", "STEP file"), ("step_sha256", "STEP sha256 (12)"), ("bom_file", "BOM file"),
                    ("rules_file", "rules file"), ("rules_sha256", "rules sha256 (12)"),
                    ("rule_version", "rule version"), ("generated", "generated")):
-        out.append(f'<tr><td>{lab}</td><td><code>{escape(str(ma.get(k, "-")))}</code></td>'
-                   f'<td><code>{escape(str(mb.get(k, "-")))}</code></td></tr>')
+        va, vb = (str(m.get(k, "-"))[:12 if "sha256" in k else None] for m in (ma, mb))
+        out.append(f'<tr><td>{lab}</td><td><code>{escape(va)}</code></td><td><code>{escape(vb)}</code></td></tr>')
     out.append('</table>')
     out.append('<details><summary>Per-part evidence (BOM line, geometry bounds, service record)</summary><table>'
                '<tr><th>part</th><th>BOM line (A / B)</th><th>bounds A (mm)</th><th>bounds B (mm)</th>'

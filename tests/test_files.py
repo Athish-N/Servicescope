@@ -26,7 +26,7 @@ def test_hand_derived_blockers(analysed, rev):
 def test_moving_the_pcb_improves_the_battery(analysed):
     a, b = (comps(analysed(*REV[r])[0])["BATTERY"] for r in "AB")
     assert (a["steps"], b["steps"]) == (16, 11)
-    assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(71.6)
+    assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(80.3)
 
 
 def test_bad_tool_access_is_found_and_costs_points(analysed):
@@ -48,8 +48,8 @@ def test_bad_tool_access_is_found_and_costs_points(analysed):
 def test_fan_unit_scores_the_same_with_and_without_its_bom(analysed):
     with_bom = analysed("Dump/fan_unit.step", "Dump/fan_unit_bom.csv")[0]
     without = analysed("Dump/fan_unit.step")[0]
-    assert with_bom["product"]["final_score"] == pytest.approx(79.8)
-    assert without["product"]["final_score"] == pytest.approx(79.8, abs=0.3)      # the gasket counts as glued
+    assert with_bom["product"]["final_score"] == pytest.approx(87.9)
+    assert without["product"]["final_score"] == pytest.approx(87.9, abs=0.3)      # the gasket counts as glued
 
 
 @needs_samples

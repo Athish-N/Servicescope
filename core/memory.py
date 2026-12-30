@@ -10,6 +10,9 @@ earlier answer is only suggested and the user is asked again.
 """
 import json
 import os
+import threading
+import time
+import uuid
 from datetime import date
 from pathlib import Path
 
@@ -17,6 +20,7 @@ import numpy as np
 
 STORE = Path(__file__).resolve().parent.parent / "models" / "learned_parts.json"
 FIELDS = ("category", "fastener_type", "fastener_size", "drive", "material")
+LOCK = threading.RLock()    # one change at a time
 DISTINCT_FACES = 16         # fewer surfaces than this could be many different things
 SIZE_TOL, SHARE_TOL = 0.05, 0.005      # mm on each side; share of volume and area
 
@@ -41,16 +45,22 @@ def same(a, b):
 
 def load(path=None):
     path = Path(path or STORE)
-    try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
-    except ValueError:                                 # damaged file: start again, keep the old one
-        path.replace(path.with_suffix(".damaged.json"))
-        return []
+    with LOCK:
+        try:
+            return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        except ValueError:                             # damaged file: start again, keep the old one
+            path.replace(path.with_suffix(".damaged.json"))
+            return []
 
 
 def learn(parts_and_rows, source, path=None):
     """Store confirmed answers. A newer answer for the same shape replaces the older one."""
-    path, known, new = Path(path or STORE), load(path), 0
+    with LOCK:
+        return _learn(parts_and_rows, source, Path(path or STORE))
+
+
+def _learn(parts_and_rows, source, path):
+    known, new = load(path), 0
     for part, row in parts_and_rows:
         if (row.get("category") or "unknown") == "unknown":
             continue
@@ -63,9 +73,17 @@ def learn(parts_and_rows, source, path=None):
         new += 1
     if new:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_suffix(".tmp")
+        temp = path.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
         temp.write_text(json.dumps(known, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(temp, path)
+        for wait in (0.05, 0.1, 0.2, 0.4, None):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:                    # Windows: another program is reading the file
+                if wait is None:
+                    temp.unlink(missing_ok=True)
+                    raise
+                time.sleep(wait)
     return new
 
 

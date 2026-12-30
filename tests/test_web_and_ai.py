@@ -58,9 +58,9 @@ def test_two_versions_are_compared(client):
     a = upload(client, out + "appliance_revA.step", out + "bom_revA.csv")
     assert wait(client, a)["partner"] is None
     b = upload(client, out + "appliance_revB.step", out + "bom_revB.csv", against=a)
-    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(61.9)}
+    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(68.2)}
     page = client.get(f"/compare/{a}/{b}")
-    assert page.status_code == 200 and "61.9" in page.text and "74.4" in page.text
+    assert page.status_code == 200 and "68.2" in page.text and "83.3" in page.text
     assert client.get(f"/compare/{a}/0000000000").status_code == 404
 
 
@@ -75,23 +75,34 @@ def test_service_records_change_the_repair_time(client):
     assert any("service records" in r for r in s["confidence"]["reasons"])
 
 
+def auto_fix(client, job):
+    """Starts auto-fix as the button does and waits for its page."""
+    r = client.post(f"/fix/{job}")
+    assert r.status_code == 202, r.text
+    for _ in range(1800):
+        s = client.get(f"/fix/{job}").get_json()
+        if s["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert s["state"] == "done", s
+    return client.get(s["url"])
+
+
 def test_auto_fix_improves_revision_a(client):
     job = upload(client, "assemblies/output/appliance_revA.step", "assemblies/output/bom_revA.csv")
     wait(client, job)
-    r = client.get(f"/fix/{job}")
-    assert r.status_code == 302, r.text
-    page = client.get(r.location)
+    page = auto_fix(client, job)
     assert page.status_code == 200 and "Reachable with these moves" in page.text
     fixes = json.loads((web.RUNS / job / "autofix.json").read_text(encoding="utf-8"))
     after = json.loads((web.RUNS / job / "fix/after/summary.json").read_text(encoding="utf-8"))
-    assert fixes["reachable"] > fixes["score"] == pytest.approx(61.9)
+    assert fixes["reachable"] > fixes["score"] == pytest.approx(68.2)
     assert after["product"]["final_score"] == pytest.approx(fixes["reachable"], abs=0.2)
 
 
 def test_auto_fix_page_explains_when_nothing_can_move(client):
     job = upload(client, "assemblies/output/appliance_revB.step", "assemblies/output/bom_revB.csv")
     wait(client, job)
-    page = client.get(client.get(f"/fix/{job}").location)
+    page = auto_fix(client, job)
     assert page.status_code == 200 and "No safe move" in page.text and "would no longer hold BATTERY" in page.text
 
 
@@ -103,7 +114,7 @@ def test_repair_and_position_are_set_on_the_page(client):
     client.post(f"/confirm/{job}", json={"types": {}, "settings": {"BATTERY": {"repair": "rarely", "position": "locked", "keep_near": ["FAN", "NOPE"]},
                                                                   "FAN": {"repair": "rarely"}, "SWITCH": {"repair": "rarely"}, "PCB": 5}})
     s = wait(client, job)["summary"]
-    assert s["product"]["final_score"] == pytest.approx(67.8)          # all equal: the plain average
+    assert s["product"]["final_score"] == pytest.approx(75.4)          # all equal: the plain average
     shown = {c["name"]: c for c in client.get(f"/parts/{job}").get_json()["settings"]}
     assert (shown["BATTERY"]["position"], shown["BATTERY"]["keep_near"], shown["BATTERY"]["assumed"]) == ("locked", ["FAN"], "often")
 
@@ -113,8 +124,7 @@ def test_bad_input(client):
     r = client.post("/run", data={"step": (io.BytesIO(b"x"), "a.stl")}, content_type="multipart/form-data")
     assert r.status_code == 400
     r = client.post("/run", data={"step": (io.BytesIO(b"PK123"), "a.step")}, content_type="multipart/form-data")
-    s = wait(client, r.location.split("/")[-1])
-    assert s["state"] == "error" and "ZIP" in s["error"]
+    assert r.status_code == 400 and "ZIP" in r.text                # refused at once, on the upload page
     assert client.get("/files/%2e%2e/app.py").status_code == 404
     assert client.get("/job/0123456789").status_code == 404
 
@@ -189,3 +199,27 @@ def test_corrections_are_remembered_and_the_report_is_a_pdf(client):
     wait(client, again)
     line = next(l for l in client.get(f"/parts/{again}").get_json()["lines"] if "HARNESS" in l["parts"])
     assert line["type"] == "structure" and "you said so" in line["reason"]
+
+
+def test_constraints_are_edited_on_the_page_and_decide_the_verdict(client):
+    job = upload(client, "assemblies/output/appliance_revB.step", "assemblies/output/bom_revB.csv")
+    wait(client, job)
+    assert client.get(f"/constraints/{job}").status_code == 200
+    d = client.get(f"/constraints/{job}/data").get_json()
+    assert d["constraints"]["parts"] == {} and "BASE" in next(p for p in d["parts"] if p["name"] == "BATTERY")["touches"]
+    bad = client.post(f"/constraints/{job}/data", json={"parts": {"NOPE": {"position": "fixed"}}})
+    assert bad.status_code == 400 and "NOPE" in bad.get_json()["error"]
+    ok = {"parts": {"COVER": {"min_screws": 4, "opening": "no"}, "BASE": {"opening": "no"}}, "complete": ["thermal"]}
+    assert client.post(f"/constraints/{job}/data", json=ok).status_code == 200
+    assert client.get(f"/constraints/{job}/data").get_json()["constraints"]["parts"]["COVER"]["min_screws"] == 4
+    page = auto_fix(client, job)
+    assert "Feasible with modifications" in page.text and "Fewer screws" in page.text
+    fix = next(f for f in json.loads((web.RUNS / job / "autofix.json").read_text(encoding="utf-8"))["fixes"] if f["type"] == "fewer_screws")
+    assert client.post(f"/fix/{job}?pick=F99").status_code == 404
+    assert client.post(f"/fix/{job}?pick={fix['id']}").status_code == 202
+    for _ in range(600):
+        s = client.get(f"/fix/{job}").get_json()
+        if s["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert s["state"] == "done" and "change_list.csv" in client.get(s["url"]).text

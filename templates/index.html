@@ -15,5 +15,6 @@
     <span>Use AI to identify unclear parts <span class="mute">(sends part names and sizes to Claude, not the model)</span></span></label>
   <div class="actions"><button type="submit">Analyse</button></div>
 </form>
-<p class="mute">Needs {{ limits.min_parts }} to {{ limits.max_parts }} separate rigid parts, in millimetres.</p>
+<p class="mute">Needs {{ limits.min_parts }} to {{ limits.max_parts }} separate rigid parts, in millimetres, and at most {{ max_mb }} MB.</p>
+<p><a href="/results">Saved results</a> &nbsp; <a href="/study">Validation tests</a></p>
 {% endblock %}

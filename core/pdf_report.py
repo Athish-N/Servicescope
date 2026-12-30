@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from core.compare import label
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -77,13 +78,15 @@ def build_pdf(summary, path):
             t(f"{product['scored']} of {product['components']} components scored. Confidence in the input data: {conf['level']}.")]
     out += [Paragraph("• " + escape(r), small) for r in conf["reasons"]]
 
+    if product["safety"]:
+        out.insert(4, tint(f"Safety: {product['safety']}", {"PASS": "Good", "FAIL": "Critical"}.get(product["safety"]), 12))
     if product.get("calculation"):
         out.append(t(f"Parts that are repaired often count more: {product['calculation']}", small))
     out += [t("Components, hardest first", h2)]
-    rows = [[t(x, P("th", fontName=bold)) for x in ("Component", "Score", "Rating", "Steps", "Minutes", "Repaired", "Safety")]]
+    rows = [[t(x, P("th", fontName=bold)) for x in ("Component", "Score", "Rating", "Steps", "Removal (s)", "Repaired", "Safety")]]
     for c in scored:
-        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t(c["minutes"]), t(c.get("repair", {}).get("level", "-")),
-                     tint("rule broken", "Critical") if c["gate"] else t("ok")])
+        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t(f"{c['seconds']:.0f}"), t(c.get("repair", {}).get("level", "-")),
+                     tint(c["safety"], {"PASS": "Good", "FAIL": "Critical"}.get(c["safety"])) if c["safety"] else t("no rule")])
     if scored:
         out.append(table(rows, (56, 16, 22, 16, 20, 24, 26)))
     missing = [c for c in comps if c["score"] is None]
@@ -99,9 +102,16 @@ def build_pdf(summary, path):
         lost = [l for l in c["justification"]["losses"] if l["lost"] > 0]
         if lost:
             rows = [[t(x, P("th", fontName=bold)) for x in ("Criterion", "Lost", "Reason", "Calculation, from 0 to 100")]]
-            rows += [[t(l["criterion"].replace("_", " ")), t(l["lost"]), cell(l["why"]), cell(l["formula"])] for l in lost]
+            rows += [[t(label(l["criterion"])), t(l["lost"]), cell(l["why"]), cell(l["formula"])] for l in lost]
             block += [Spacer(1, 1.5 * mm), table(rows, (32, 13, 80, 55))]
-        block += [Spacer(1, 1.5 * mm), Paragraph("<b>Removal order:</b> " + escape(" → ".join(_how(s) for s in c["sequence"])), body)]
+        x = c["time"]
+        block += [Spacer(1, 1.5 * mm), Paragraph("<b>Removal time:</b> " + escape(
+            " + ".join(f"{r['count']} x {r['each_s']:g} ({r['what']})" for r in x["rows"])
+            + f" = {x['removal_s']:.0f} s. Reassembly about {x['reassembly_s']:.0f} s, {x['reassembly_note']}."
+            + (f" Service records: {c['recorded_min']:g} min for the whole repair, not scored." if c["recorded_min"] else "")), body)]
+        block += [Paragraph("<b>EU 2023/1669 view:</b> " + escape("; ".join(
+            f"{k} {c['standards'][k]['points']}/5 ({c['standards'][k]['why']})" for k in ("depth", "fasteners", "tools"))), body)]
+        block += [Paragraph("<b>Removal order:</b> " + escape(" → ".join(_how(s) for s in c["sequence"])), body)]
         if c["recommendations"]:
             block.append(Paragraph("<b>Improve:</b> " + escape("; ".join(c["recommendations"])), body))
         out.append(KeepTogether(block) if len(c["sequence"]) < 30 else Spacer(1, 0))
@@ -109,8 +119,17 @@ def build_pdf(summary, path):
             out += block
     if len(scored) > DETAILED:
         out.append(t(f"Reasons are printed for the {DETAILED} lowest scores; the rest are in the text report.", small))
-    out += [Spacer(1, 4 * mm), t("Scores follow fixed rules (rules/rules.yaml). The weights and step times are engineering estimates "
-                                 "that have not been checked against real repairs.", small)]
+    x = summary["sensitivity"]
+    if x:
+        out += [t("Sensitivity", h2), t((f"Product score {x['low']} to {x['high']} in {x['cases']} cases. Largest effect: {x['largest']}. "
+                                         if x["low"] is not None else "") + f"Two components change places in {x['order_changed']} of "
+                                        f"{x['cases']} cases. Cases: {x['what'].lower()}.")]
+    rows = [[t(h, P("th", fontName=bold)) for h in ("Number", "Value", "Basis")]]
+    rows += [[t(b["what"]), cell(b["value"]), t(b["basis"])] for b in summary["basis"]]
+    out += [t("Where the numbers come from", h2), table(rows, (50, 60, 70)), Spacer(1, 3 * mm)]
+    if scored:
+        out.append(t(scored[0]["standards"]["note"], small))
+    out.append(t("Scores follow fixed rules (rules/rules.yaml). They have not been checked against real repairs.", small))
 
     def foot(canvas, doc):
         canvas.setFont(font, 7.5)

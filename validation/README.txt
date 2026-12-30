@@ -1,6 +1,17 @@
 ServiceScope validation protocol
 ================================
 
+THE EASY WAY: the web page
+   1. Analyse version A, then version B with "Compare with another version".
+   2. On the result of version B press "Start validation test". This freezes the predictions together with the
+      fingerprints of the program, the rules, the CAD files and the parts lists. Send the fingerprint to your mentor.
+   3. Let people use the four forms: rate, blocking parts, checklist by hand, time a video. None of them shows a prediction.
+   4. The page of the test shows what may be claimed. With too little data it makes no claim.
+   Everything is kept in the folder "studies". One person needs one name and answers once per component.
+   Two versions of the appliance have 12 components together. That is enough for the smallest amounts below.
+
+THE SAME WITH FILES
+
 You need three things. Fill them in and run the analysis (command at the bottom).
 
 1. expert_scores.csv  (3 reviewers, blind)
@@ -16,7 +27,8 @@ You need three things. Fill them in and run the analysis (command at the bottom)
 2. timed_trials.csv  (stopwatch, a physical mock-up or a real product)
    - Use a 3D-printed mock-up of each revision with real screws, or a real product.
    - Start the clock when the tools are on the table and the housing is closed.
-     Stop it when the component is fully out. Do 3 trials per row if you can.
+     Stop it when the component is fully out. Do 3 trials per component.
+   - Time the removal only, not the reassembly. Practise the order once before the first trial.
    - One row per trial. Leave out items you did not time.
 
 3. obstruction_truth.csv  (independent of the tool)
@@ -26,7 +38,10 @@ You need three things. Fill them in and run the analysis (command at the bottom)
      tight_gap (a part that only just blocks, a few mm) for the hard cases; else leave it empty.
    - Do this BEFORE you look at the tool's sequence, so the check is fair.
 
+A verdict needs at least 10 components rated by 3 reviewers, 6 components timed 3 times each and 10 listed
+parts. These minimums are the team's own choice. With less the report says TOO LITTLE DATA.
 Rows whose revision is EXAMPLE are ignored.
+Do not calibrate the times (core.timemodel calibrate) with the same trials that prove the accuracy.
 
 First analyse both versions with the current program, so that no old results are used:
   python -m core.pipeline compare assemblies/output/appliance_revA.step assemblies/output/appliance_revB.step --bom-a assemblies/output/bom_revA.csv --bom-b assemblies/output/bom_revB.csv --out runs/AB

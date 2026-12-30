@@ -23,11 +23,11 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
-from core import stepread
+from core import frame, stepread
 from core.classify import name_rule
 
 CACHE = Path(__file__).resolve().parent.parent / "runs" / ".cache"
-CACHE_VERSION, CACHE_FILES = 2, 12
+CACHE_VERSION, CACHE_FILES = 3, 12
 
 
 @dataclass
@@ -44,6 +44,7 @@ class Part:
     nodes: list = field(default_factory=list)     # numbers of the assemblies in path
     members: list = field(default_factory=list)   # pieces of a bought-in unit, see core/units.py
     hint: dict = None                  # what the unit is
+    turn: np.ndarray = None            # rotation from the file to the lined-up model, see core/frame.py
 
     @property
     def category(self):
@@ -108,6 +109,10 @@ POSITION_WORDS = [(r"lock|fixed|cannot|can't", "locked"), (r"free|can move|movab
 LITHIUM = re.compile(r"\bli[\s\-]?(ion|po|poly|polymer|fepo4|mn|co)\b|\blithium|\blifepo4\b|\blipo\b|^nmc$", re.I)
 
 
+OTHER_BATTERY = re.compile(r"ni[\s\-]?(mh|cd|zn)\b|nickel|alkaline|\blead\b|\bagm\b|zinc|\bzn\b|silver|mercury|"
+                           r"carbon|sodium|\bna[\s\-]?ion\b|super ?cap|\b(not|non|no)\b", re.I)
+
+
 def is_lithium(text):
     """True for every usual way to write a lithium battery (Li-ion 18650, LiPo 3.7V, Lithium polymer ...)."""
     return bool(LITHIUM.search(text or "")) and not re.search(r"\b(not|non|no)\b", text, re.I)
@@ -168,6 +173,9 @@ def clean_row(row):
             names_battery(name) or (not name_rule(name) and names_battery(r.get("description")))):
         r["material"] = "Li-ion"
         note = f"{name}: battery type not given, assumed lithium so the safety rules apply"
+    elif r["category"] == "component" and names_battery(name) and not OTHER_BATTERY.search(r["material"]):
+        note = f"{name}: battery type '{r['material']}' is not known, treated as lithium so the safety rules apply"
+        r["material"] = "Li-ion"
     return r, note
 
 
@@ -273,6 +281,12 @@ def load_assembly(step_path, bom_path=None, tol=0.1, shapes=False):
     if bom_path and not Path(bom_path).is_file():
         raise FileNotFoundError(f"BOM file not found: {Path(bom_path).resolve()}")
     named, note = _read_named_parts(step_path, tol, shapes)
+    unreadable = [name for name, leaf in named if leaf["geom"] is None]
+    named = [(name, leaf) for name, leaf in named if leaf["geom"] is not None]
+    R = frame.find_turn([leaf for _, leaf in named])
+    turn = np.eye(4)
+    if R is not None:
+        turn[:3, :3] = R
     notes = []
     bom = read_bom(bom_path, notes)
 
@@ -285,7 +299,7 @@ def load_assembly(step_path, bom_path=None, tol=0.1, shapes=False):
             seen[stem] += 1
             name = f"{stem}#{seen[stem]}"
         seen[name] = 1
-        g, M = leaf["geom"], leaf["matrix"]
+        g, M = leaf["geom"], turn @ leaf["matrix"]
         faces = g["faces"] if np.linalg.det(M[:3, :3]) > 0 else g["faces"][:, ::-1]
         mesh = trimesh.Trimesh(g["verts"] @ M[:3, :3].T + M[:3, 3], faces, process=False)
         key = _match_bom(name, bom) if bom else None
@@ -295,11 +309,13 @@ def load_assembly(step_path, bom_path=None, tol=0.1, shapes=False):
         if key:
             used_bom.add(key)
         parts.append(Part(len(parts), name, leaf.get("shape"), mesh, row, leaf["path"], leaf["product"], g, M,
-                          leaf["nodes"]))
+                          leaf["nodes"], turn=turn[:3, :3]))
 
     report = {
         "note": note,
         "bom_notes": notes,
+        "unreadable": unreadable,
+        "turned_deg": 0.0 if R is None else round(frame.degrees(R), 1),
         "parts": len(parts),
         "bom_rows": len(bom),
         "parts_without_bom": unmatched,

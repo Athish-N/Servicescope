@@ -26,16 +26,19 @@ import yaml
 
 from core import ai_classify, memory
 from core.clearance import evaluate_clearance, part_data, print_report as print_clearance
-from core.classify import facts_of, features, nearest_metric, settle_on_boards
+from core.classify import facts_of, features, name_rule, nearest_metric, settle_on_boards
 from core.contacts import build_contact_graph, contact_pairs, graph_to_dict
-from core.design import LEVELS
-from core.loader import clean_row, load_assembly
+from core.design import LEVELS, has_word
+from core.loader import clean_row, load_assembly, names_battery
 from core.preflight import preflight, print_result
 from core.recognise import recognise
-from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, pick_base, plan_all, soldered_to, stays_with
-from core.scoring import (_read_service, _score, _sha, check_rules, print_report as print_score, rate_confidence,
+from core.removal import build_blocking_matrix, find_attached, find_locking, find_loose, find_plugged, pick_base, plan_all, soldered_to, stays_with
+from core.edim import part_info, remarks, weight_range
+from core.scoring import (_read_service, _score, _sha, basis, check_rules, print_report as print_score, rate_confidence,
                           score_assembly)
-from core.timemodel import apply_model
+from core.sensitivity import report as sensitivity
+from core.study import code_sha
+from core.timemodel import apply_model, usable, usable_factor
 from core.units import join_listed, join_units
 from core.viewer import build_data, build_html
 
@@ -54,6 +57,19 @@ ROOT = Path(__file__).resolve().parent.parent
 RULES = ROOT / "rules" / "rules.yaml"
 LIMITS = ROOT / "rules" / "limits.yaml"
 TIME_MODEL = ROOT / "models" / "time_model.pkl"      # exists only after core.timemodel train
+TIME_FACTOR = ROOT / "models" / "time_factor.json"    # exists only after core.timemodel calibrate
+
+
+def _proven(path, read, check):
+    """(content, None) when the file is there and passed its data checks, else (None, reason or None)."""
+    if not path.is_file():
+        return None, None
+    try:
+        data = read(path)
+        why = check(data)
+    except Exception:                                  # a damaged file must not stop the analysis
+        return None, "its file cannot be read"
+    return (None, why) if why else (data, None)
 
 
 @dataclass
@@ -71,6 +87,9 @@ class Prepared:
     ai_error: str = None
     timing: dict = field(default_factory=dict)
     pairs: list = None         # touching parts, by index
+    unreadable: list = field(default_factory=list)       # parts in the file without readable geometry
+    missed: bool = False       # one of them is in the BOM or has a clear name, so it is a real part
+    turned_deg: float = 0.0    # how far the model was turned to line it up with the axes
 
 
 def _tick(timing, name, t0):
@@ -91,11 +110,15 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
         parts, report = load_assembly(str(step_path), bom_path, tol=tol)
     except Exception as e:
         raise PipelineError("load", str(e))
+    unreadable = report["unreadable"] + [p.name for p in parts if not len(p.mesh.faces)]
     parts = [p for p in parts if len(p.mesh.faces)]
     if not parts:
         raise PipelineError("load", "no parts found in the file")
+    listed = set()
     if bom_path:
         parts, extra = join_listed(parts, bom_path)
+        listed = {n for n in unreadable if n in extra}
+        extra = [n for n in extra if n not in listed]
         if extra:
             report["bom_notes"].append(f"{len(extra)} rows of your BOM match no part in the CAD file: {_some(extra)}")
     if bom_path and not any(p.bom for p in parts):
@@ -168,7 +191,8 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
     _tick(timing, "classify", t0)
     return Prepared(step_path, parts, rows, {g: v["members"] for g, v in groups.items()}, housing,
                     report["note"], "bom" if bom_path else source, bom_file,
-                    list(report["bom_notes"]), ai_error, timing, pairs)
+                    list(report["bom_notes"]), ai_error, timing, pairs, unreadable,
+                    any(n in listed or name_rule(n) for n in unreadable), report["turned_deg"])
 
 
 def _complete_screw(part, row):
@@ -225,6 +249,15 @@ def apply_settings(prep, settings, out_dir):
     ai_classify.write_rows(prep.rows, Path(out_dir) / prep.bom_file)
 
 
+def base_problem(prep, fixed, change=None):
+    """Why this part cannot be the base, or None. A battery must be scored: the safety rules depend on it.
+    change: corrections to this part that are not applied yet."""
+    row = {**next((r for r in prep.rows if r["instance"] == fixed), {"category": ""}), **(change or {})}
+    if row["category"] == "component" and row.get("material") == "Li-ion":
+        return f"{fixed} is a lithium battery. It cannot be the base that stays in place, because then it gets no safety check"
+    return None
+
+
 def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limits_path=LIMITS,
             progress=None, tol=0.1):
     """Returns a summary dict (also written to <out_dir>/summary.json)."""
@@ -260,6 +293,8 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     fixed_set = {fixed or prep.housing}
     if not fixed_set <= {p.name for p in parts}:
         raise PipelineError("removal", f"fixed part {sorted(fixed_set)} was not found in the file")
+    if fixed and base_problem(prep, fixed):
+        raise PipelineError("removal", base_problem(prep, fixed))
     attached = find_attached(parts, G)
     base_set = stays_with(attached, fixed_set, parts)          # with everything pressed into it
     attached = {a: h for a, h in attached.items() if h not in fixed_set}
@@ -268,8 +303,9 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
                                    carried=carried, tilted=tilted, riders=soldered_to(attached, parts))
     centers = {p.name: p.mesh.bounds.mean(axis=0).tolist() for p in parts}
     components = [p.name for p in parts if p.category == "component" and p.name not in base_set]
-    plans = plan_all(components, parts, matrix, base_set, attached, find_locking(parts, G), centers, carried,
-                     find_plugged(parts, G))
+    plugged = find_plugged(parts, G)
+    plans = plan_all(components, parts, matrix, base_set, attached, find_locking(parts, G), centers, carried, plugged)
+    loose = find_loose(parts, G, plans, attached, plugged)
     removal_json = {"fixed": sorted(fixed_set), "attached": attached, "matrix": matrix, "plans": plans,
                     "tight_fits": fits, "tilted": tilted}
     t0 = _tick(timing, "removal", t0)
@@ -279,12 +315,13 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     t0 = _tick(timing, "clearance", t0)
 
     progress("scoring", 80, "Scoring")
-    info = {p.name: {"category": p.category, "bom": p.bom, "bounds": p.bounds.tolist()} for p in parts}
+    info, mass = part_info(parts), weight_range(parts)
     meta = {"step_file": step_path.name, "step_sha256": _sha(step_path), "bom_file": prep.bom_file,
-            "rules_file": Path(rules_path).name, "rules_sha256": _sha(rules_path)}
+            "code_sha256": code_sha(), "rules_file": Path(rules_path).name, "rules_sha256": _sha(rules_path)}
     service = _read_service(service_path)
+    factor, no_factor = _proven(TIME_FACTOR, lambda p: json.loads(p.read_text(encoding="utf-8")), usable_factor)
     score = lambda time_fix=None: score_assembly(info, plans, contacts_json, rules, sorted(fixed_set), attached,
-                                                 meta, service, clearance["fasteners"], time_fix)
+                                                 meta, service, clearance, time_fix, factor, mass)
     rep = score()
     assumed = list(prep.notes)                         # a copy: the file can be analysed again after edits
     battery = [r["instance"] for r in prep.rows if r["category"] == "component" and r.get("material") == "Li-ion"
@@ -292,15 +329,48 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
                and not re.search(r"li[\s_-]?ion|lipo|lithium|18650", r["instance"], re.I)]
     if battery:
         assumed.append(f"{_some(battery)}: battery type not given, assumed lithium so the safety rules apply")
-    if TIME_MODEL.is_file():
-        bundle = pickle.loads(TIME_MODEL.read_bytes())
+    info_notes = []
+    if prep.turned_deg:
+        info_notes.append(f"the model is turned by {prep.turned_deg:g} degrees in the file; it was lined up with the axes, "
+                          "and all directions refer to the lined-up model")
+    asleep = [r["instance"] for r in prep.rows if r["category"] not in ("component", "unknown") and names_battery(r["instance"])
+              and r.get("source") in ("bom", "user")]
+    if asleep:
+        assumed.append(f"{_some(asleep)}: named like a battery but not listed as a component, so no safety rule was checked")
+    seat = next(iter(fixed_set))
+    if fixed and any(p.name == seat and p.category == "component" for p in parts):
+        assumed.append(f"{seat} was chosen as the base that stays in place, so it has no score of its own")
+    if not rules["safety"]["gate"]["enabled"]:
+        assumed.append("the safety gate is switched off in rules.yaml: a broken safety rule does not cap the score")
+    warned = [c for c in pre["checks"] if c["level"] == "warn"]
+    # ports and switches are usually pushed in or soldered: worth saying, but no reason for doubt
+    pushed = [n for n in loose if has_word(n, rules["design"]["locked"])]
+    loose = [n for n in loose if n not in pushed]
+    if loose and not any(c["id"] == "fasteners" for c in warned):        # else that is said already
+        assumed.append(f"nothing in the CAD file holds {_some(loose)}: no screw, clip or glue. If the real product has them, "
+                       "it is harder to service than this score says")
+    if pushed:
+        info_notes.append(f"{_some(pushed)}: no screw, clip or glue in the CAD file, taken as pushed in")
+    wires = sorted({w for p in rep["parts"].values() for w in p["metrics"].get("cables_in_way", [])})
+    if wires:
+        assumed.append(f"{'; '.join(wires[:2])}{f' (and {len(wires) - 2} more)' if len(wires) > 2 else ''}. "
+                       "Cables are taken to bend out of the way")
+    if clearance["unchecked"]:
+        assumed.append(f"tool room could not be checked for {_some(clearance['unchecked'])}")
+    bundle, no_model = _proven(TIME_MODEL, lambda p: pickle.loads(p.read_bytes()), usable)
+    if bundle:
         rep = score(apply_model(rep, bundle))
-        assumed.append(f"repair times are corrected with {bundle['report']['items_train']} timed repairs")
+        info_notes.append(f"removal times are corrected with {bundle['report']['items_train']} timed repairs")
+    elif factor:
+        info_notes.append(f"removal times are calibrated: x {factor['factor']:g}, from {factor['items_train']} timed parts")
+    info_notes += [f"the {what} was not used: {why}" for what, why in (("learned time correction", no_model),
+                                                                       ("time calibration", no_factor)) if why]
+    info_notes += ["times: " + w for w in remarks([p["time"]["outside"] for p in rep["parts"].values() if p["time"]])]
     if service_path and not service:
         assumed.append("the service records were not used: the file needs the columns part and minutes")
     if service:
-        used_rec = [n for n, p in rep["parts"].items() if "service" in p["metrics"].get("time_source", "")]
-        assumed.append(f"repair time of {_some(used_rec)} comes from service records" if used_rec else
+        used_rec = [n for n, p in rep["parts"].items() if p["metrics"].get("recorded_min")]
+        assumed.append(f"the time shown for {_some(used_rec)} comes from service records of whole repairs; it is not scored" if used_rec else
                        "the service records were not used: no component has enough records under its CAD name")
     used = {s["part"] for pl in plans.values() for s in pl["steps"]}
     guessed_drive = sum("ASSUMED" in (p.bom.get("reason") or "") for p in parts if p.name in used)
@@ -308,7 +378,7 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
         assumed.append(f"the CAD file does not say which screwdriver {guessed_drive} screws need; "
                           "Phillips is assumed")
     counts = [len(pl["steps"]) for pl in plans.values() if pl["ok"]]
-    limit = rules["step_count"]["full_scale_steps"]
+    limit = rules["repair_time"]["many_steps"]
     long_way = sum(n > limit for n in counts) > 0.25 * max(len(counts), 1)
     if long_way:
         assumed.append(f"{sum(n > limit for n in counts)} components need more than {limit} steps; "
@@ -326,10 +396,20 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     fit_notes = [n for n in fits if any(n.startswith(u + " and ") for u in used)]
     if len(fit_notes) > 3:                             # the full list is in the removal file
         fit_notes = [f"{len(fit_notes)} pairs of parts overlap by up to 0.5 mm in the CAD file; treated as tight fits"]
-    warned = [c for c in pre["checks"] if c["level"] == "warn"]      # speed warnings do not matter here
+    # speed warnings do not matter here
     rep["confidence"] = rate_confidence(rep, rules, [c["message"] for c in warned if c["id"] not in ("part_count", "detail")],
                                         unsure, len(parts), assumed + fit_notes,
-                                        long_way or any(c["id"] == "fasteners" for c in warned))
+                                        long_way or bool(prep.unreadable) or len(loose) >= max(2, 0.3 * len(plans))
+                                        or any(c["id"] == "fasteners" for c in warned), info_notes)
+    if prep.unreadable:
+        text = (f"{len(prep.unreadable)} parts in the file have no readable geometry and are missing here: "
+                f"{_some(list(dict.fromkeys(prep.unreadable)), 6)}. Export the file again, with these parts visible")
+        rep["confidence"]["reasons"].insert(0, text)
+        # parts that are not there block nothing: a score without a named part would be too good
+        if prep.missed:
+            rep["product"].update(final_score=None, band="Parts missing", calculation=None,
+                                  withheld="Parts of the product could not be read, so a score would be too high.")
+    rep["sensitivity"], rep["basis"] = sensitivity(rep, rules), basis(rules)
     rep["preflight"], rep["classification"] = pre, summary["classification"]
     t0 = _tick(timing, "scoring", t0)
 
@@ -351,10 +431,12 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
 
     summary.update(
         status="done", parts=len(parts), fixed=sorted(fixed_set), product=rep["product"],
-        confidence=rep["confidence"],
+        confidence=rep["confidence"], sensitivity=rep["sensitivity"], basis=rep["basis"],
         components=[{"name": n, "status": p["status"], "reason": p["reason"], "score": p["final_score"],
                      "band": p["band"], "steps": p["metrics"].get("n_steps"),
-                     "minutes": p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"], "repair": p["repair"],
+                     "minutes": p["metrics"].get("recorded_min") or p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"),
+                     "seconds": p["metrics"].get("scored_s"), "recorded_min": p["metrics"].get("recorded_min"),
+                     "time": p["time"], "safety": p["safety"], "standards": p["standards"], "gate": p["gate_triggered"], "repair": p["repair"],
                      "justification": p["justification"], "recommendations": p["recommendations"][:3],
                      "sequence": [{"part": s["part"], "direction": s["direction"],
                                    **{k: s[k] for k in ("unplug", "snap", "tilt") if s.get(k)},

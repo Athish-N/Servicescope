@@ -28,7 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
-from core.validate import _k, _num, _rows
+from core.edim import VERSION
+from core.validate import MINIMUM, _k, _num, _rows
 
 FEATURES = ["n_steps", "n_fasteners", "reach_depth_mm", "n_tools", "n_obstructing",
             "n_adhesive", "rule_min"]
@@ -120,6 +121,45 @@ def train(keys, X, y, rule, train_revs=None, test_revs=None, min_items=MIN_ITEMS
     return model, rep
 
 
+def usable(bundle):
+    """None when a saved correction passed its data checks, else the reason why it stays off."""
+    rep = bundle.get("report") or {}
+    if bundle.get("estimate") != VERSION:
+        return "it was learned from an older time estimate, train it again"
+    if rep.get("status") != "TRAINED" or rep.get("items_train", 0) < MIN_ITEMS or not rep.get("loo_gain", 0) >= MIN_GAIN:
+        return "it did not pass its data checks"
+    if "holdout_items" in rep and rep["holdout_model_mape"] >= rep["holdout_rule_mape"]:
+        return "it was no better on parts it had not seen"
+    return None
+
+
+# ------------------------------------------------------------------ one factor for all times
+def fit_factor(table):
+    """One factor between measured and estimated times. table: [(name, estimated min, [measured min, ...])].
+    Only with enough trials, and only when it helps on parts that were left out of the fit."""
+    good = [(e, float(np.mean(m))) for _, e, m in table if e and len(m) >= MINIMUM["trials"]]
+    out = {"factor": None, "estimate": VERSION, "items_train": len(good)}
+    if len(good) < MINIMUM["timed"]:
+        return {**out, "status": f"NOT FITTED: {len(good)} of at least {MINIMUM['timed']} parts timed {MINIMUM['trials']} times each"}
+    est, obs = np.array(good).T
+    ratio = obs / est
+    left_out = [float(np.median(np.delete(ratio, i))) * est[i] for i in range(len(est))]
+    before, after = mape(est, obs), mape(left_out, obs)
+    out.update(error_before=before, error_after=after, loo_gain=1 - after / max(before, 1e-9))
+    if out["loo_gain"] < MIN_GAIN:
+        return {**out, "status": "NOT FITTED: one factor does not make the times better"}
+    return {**out, "factor": round(float(np.median(ratio)), 3), "status": "FITTED"}
+
+
+def usable_factor(f):
+    if f.get("estimate") != VERSION:
+        return "it was made for an older time estimate, calibrate again"
+    if (f.get("status") != "FITTED" or f.get("items_train", 0) < MINIMUM["timed"] or not f.get("loo_gain", 0) >= MIN_GAIN
+            or not isinstance(f.get("factor"), (int, float)) or not 0 < f["factor"] < 100):
+        return "it did not pass its data checks"
+    return None
+
+
 def print_report(rep):
     pc = lambda x: "n/a" if x is None else f"{100 * x:.1f}%"
     print(f"\nTIME MODEL: {rep['status']}")
@@ -156,13 +196,32 @@ if __name__ == "__main__":
     t.add_argument("--test-revs", nargs="*", default=None)
     t.add_argument("--min-items", type=int, default=MIN_ITEMS)
     t.add_argument("--model", default="models/time_model.pkl")
+    c = sub.add_parser("calibrate", help="one factor for all times, from timed trials")
+    c.add_argument("--score", action="append", required=True, metavar="LABEL=PATH")
+    c.add_argument("--trials", required=True)
+    c.add_argument("--out", default="models/time_factor.json")
     a = sub.add_parser("apply")
     a.add_argument("--score", required=True)
     a.add_argument("--model", required=True)
     a.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    if args.cmd == "train":
+    if args.cmd == "calibrate":
+        times = {}
+        for r in _rows(args.trials):
+            v = _num(r.get("minutes"))
+            if v and v > 0:
+                times.setdefault(_k(r.get("revision", ""), r.get("component", "")), []).append(v)
+        reports = {k: json.loads(Path(p).read_text(encoding="utf-8")) for k, p in (s.split("=", 1) for s in args.score)}
+        fit = fit_factor([(n, part["metrics"].get("estimated_repair_min"), times.get(_k(label, n), []))
+                          for label, rep in reports.items() for n, part in rep["parts"].items()])
+        print(fit["status"])
+        if fit["factor"]:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(json.dumps(fit, indent=1), encoding="utf-8")
+            print(f"Factor {fit['factor']}, error {100 * fit['error_before']:.0f}% -> {100 * fit['error_after']:.0f}% on parts left out. "
+                  f"Written to {args.out}; it is used from now on. Delete the file to switch it off.")
+    elif args.cmd == "train":
         paths = dict(s.split("=", 1) for s in args.score)
         keys, X, y, rule = build_table(paths, _rows(args.trials))
         if len(keys) == 0:
@@ -172,7 +231,7 @@ if __name__ == "__main__":
         if model is not None:
             Path(args.model).parent.mkdir(parents=True, exist_ok=True)
             with open(args.model, "wb") as f:
-                pickle.dump({"model": model, "features": FEATURES, "max_correction": MAX_CORRECTION,
+                pickle.dump({"model": model, "estimate": VERSION, "features": FEATURES, "max_correction": MAX_CORRECTION,
                              "report": rep}, f)
             print(f"\nModel saved to {args.model}")
     else:

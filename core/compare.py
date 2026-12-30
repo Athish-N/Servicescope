@@ -17,9 +17,15 @@ def _delta(x, y):
     return None if x is None or y is None else round(y - x, 1)
 
 
-def _minutes(p):
-    """The time the score is based on: service records or a learned correction before the estimate."""
-    return p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min")
+def label(criterion):
+    """Name of a criterion for the user. step_count keeps its old key but counts handling moves."""
+    return {"step_count": "handling", "repair_time": "removal time"}.get(criterion, criterion.replace("_", " "))
+
+
+def _seconds(p):
+    """The removal time the score is based on."""
+    s = p["metrics"].get("scored_s")
+    return None if s is None else round(s)
 
 
 def compare(a, b):
@@ -44,11 +50,12 @@ def compare(a, b):
             "a": pa["final_score"], "b": pb["final_score"],
             "delta": _delta(pa["final_score"], pb["final_score"]),
             "steps": [pa["metrics"].get("n_steps"), pb["metrics"].get("n_steps")],
-            "minutes": [_minutes(pa), _minutes(pb)],
+            "seconds": [_seconds(pa), _seconds(pb)],
             "gate": [pa["gate_triggered"], pb["gate_triggered"]],
+            "safety": [pa.get("safety"), pb.get("safety")],
             "criteria_delta": {c: round(pb["criteria"][c]["score"] - pa["criteria"][c]["score"], 1)
                                for c in CRITERIA} if both else {},
-            "why_changed": [f"{c}: {pa['criteria'][c]['why']}  ->  {pb['criteria'][c]['why']}"
+            "why_changed": [f"{label(c)}: {pa['criteria'][c]['why']}  ->  {pb['criteria'][c]['why']}"
                             for c in CRITERIA
                             if pa["criteria"][c]["why"] != pb["criteria"][c]["why"]] if both else [],
         }
@@ -69,10 +76,10 @@ def show(c):
 
     print("\nComponents:")
     print(f"  {'part':<10} {'score A':>7} {'score B':>7} {'delta':>6} {'steps':>9} "
-          f"{'minutes':>13} {'gate':>10}")
+          f"{'seconds':>13} {'gate':>10}")
     for n, d in c["parts"].items():
         steps = f"{d['steps'][0]}->{d['steps'][1]}"
-        mins = f"{d['minutes'][0]}->{d['minutes'][1]}"
+        mins = f"{d['seconds'][0]}->{d['seconds'][1]}"
         gate = f"{'Y' if d['gate'][0] else '-'}->{'Y' if d['gate'][1] else '-'}"
         print(f"  {n:<10} {str(d['a']):>7} {str(d['b']):>7} {sign(d['delta']):>6} {steps:>9} "
               f"{mins:>13} {gate:>10}")

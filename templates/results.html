@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="card"><h2>Saved results</h2>
+  {% if rows %}<p class="mute">{{ rows|length }} results, {{ total }} MB. They stay until you delete them.</p>
+  <div class="scroll"><table><tr><th>File</th><th class="n">Score</th><th>Date</th><th class="n">MB</th><th></th></tr>
+  {% for r in rows %}<tr><td><a href="/job/{{ r.id }}">{{ r.name }}</a></td><td class="n">{{ r.score }}</td><td>{{ r.date }}</td><td class="n">{{ r.mb }}</td>
+    <td><button class="plain" data-id="{{ r.id }}" data-name="{{ r.name }}">Delete</button></td></tr>{% endfor %}</table></div>
+  {% else %}<p class="mute">None yet.</p>{% endif %}
+  <p class="bad" id="err" role="alert"></p></div>
+<script>
+document.querySelectorAll('button[data-id]').forEach(b => b.onclick = async () => {
+  if (!confirm(`Delete the result of ${b.dataset.name} for good? Validation tests made from it are kept.`)) return;
+  const r = await fetch('/delete/' + b.dataset.id, {method: 'POST'});
+  if (r.ok) location.reload(); else document.getElementById('err').textContent = (await r.json()).error;
+});
+</script>
+{% endblock %}

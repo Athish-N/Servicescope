@@ -20,6 +20,7 @@ import numpy as np
 import trimesh
 from scipy.ndimage import distance_transform_edt
 
+from core import cancel
 from core.collide import inset
 from core.sweep import Maps, _draw, box_pairs, pixel_size, touching
 from core.loader import load_assembly
@@ -136,6 +137,7 @@ def build_blocking_matrix(parts, fixed, attached, verbose=True, tol=MESH_TOL_MM,
     px = pixel_size(bounds)
     M = np.array(movable)
     for ax in range(3):
+        cancel.check()
         o = [k for k in range(3) if k != ax] + [ax]
         flat = lambda ms: [(np.asarray(m.vertices)[:, o], np.asarray(m.faces)) for m in ms]
         still_map, small_map = Maps(flat(raw), px), Maps(flat(small), px)
@@ -245,7 +247,10 @@ def plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried,
     try in which snap-fit lids may be unclipped, and a third in which parts may be tilted on their
     way out; those steps say so under "snap" and "tilt"."""
     planner = Planner(matrix, fixed, attached, locking, centers, carried, plugged)
-    plans = {t: planner.plan(t) for t in targets}
+    plans = {}
+    for t in targets:
+        cancel.check()
+        plans[t] = planner.plan(t)
     failed = [t for t in targets if not plans[t]["ok"]]
     if not failed:
         return plans
@@ -285,6 +290,7 @@ def plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried,
         todo = [n for n in want if by_name[n].category != "fastener" and n not in tilts and (n, len(shut)) not in tried][:left]
         found = False
         for n in todo:
+            cancel.check()
             tried.add((n, len(shut)))
             left -= 1
             crew = [by_name[n]] + [by_name[a] for a, h in attached.items() if h == n
@@ -380,6 +386,41 @@ def find_locking(parts, G):
             if screw not in holds.setdefault(q, []) and G.nodes[screw]["category"] == "fastener":
                 holds[q].append(screw)
     return {p.name: holds.get(p.name, []) for p in parts if p.category != "fastener"}
+
+
+LIFT_MM = 2.0               # a part that can be lifted this far without undoing anything is held by nothing
+
+
+def find_loose(parts, G, plans, attached, plugged):
+    """Parts that could be lifted out right away: no fastener, glue, clip or other part holds them.
+    Only parts that a plan takes out by themselves are judged, in the direction in which they leave."""
+    at = {p.name: i for i, p in enumerate(parts)}
+    way = {}
+    for plan in plans.values():
+        for s in plan["steps"] if plan["ok"] else []:
+            if not (s.get("unit") or s.get("module") or s.get("snap") or s.get("tilt")):
+                way.setdefault(s["part"], s["direction"])
+    # a label or pad that touches nothing else holds nothing
+    glue = lambda q: parts[at[q]].bom.get("fastener_type") == "adhesive" and len(G[q]) > 1
+    held = lambda n: any(G.nodes[q]["category"] == "fastener" or glue(q) for q in G[n])
+    names = [n for n in way if parts[at[n]].category in ("component", "structure") and not held(n)
+             and parts[at[n]].bom.get("fastener_type") != "cable"]
+    if not names:
+        return []
+    here = _shrunk([parts[at[n]] for n in names], MESH_TOL_MM + 0.05)
+    lifted = []
+    for n, m in zip(names, here):
+        ax, sg = AXES[way[n]]
+        q = m.copy()
+        q.apply_translation(np.eye(3)[ax] * sg * LIFT_MM)
+        lifted.append(q)
+    cables = {c for cs in (plugged or {}).values() for c in cs}
+    pairs = [(i, j) for i, n in enumerate(names) for j, p in enumerate(parts)
+             if p.name != n and attached.get(p.name) != n and p.name not in cables]
+    raw = [p.mesh for p in parts]
+    hits = lambda ms: {(int(a), int(b)) for a, b in touching(ms, 0.0, pairs, raw)} if pairs else set()
+    caught = {a for a, _ in hits(lifted) - hits(here)}
+    return [n for i, n in enumerate(names) if i not in caught]
 
 
 def find_plugged(parts, G):

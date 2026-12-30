@@ -10,7 +10,9 @@ further out. For every screw in the disassembly plans this module checks:
   HAND  : a wider cylinder (the grip, radius 20 mm) starting where the shaft ends
 
 against every part that is still in place at that moment (parts removed earlier in the
-plan are ignored). Result per screw: the free gap in mm and ok / tight / blocked.
+plan are ignored). Result per screw: the free gap in mm and ok / tight / blocked. A cable is
+taken to bend out of the way; the result says so ("cable_in_way").
+It also looks for finger room to grip a component, press a clip and pull a plug (_reach).
 
 It works on point samples of the surfaces, so the SAME function can also measure the
 clearance in a depth-camera point cloud (see core/hardware_validate.py).
@@ -177,8 +179,9 @@ def _points(p):
     return hit[1] @ M[:3, :3].T + M[:3, 3]
 
 
-def head_axis(p):
-    """(centre of the screw head's top, unit vector out of the head) or None without a clear head."""
+def head_axis(p, direction=None):
+    """(centre of the screw head's top, unit vector out of the head) or None without a clear head.
+    direction ("+Z"): the way a headless screw leaves; the driver comes from there."""
     if p.get("axis") is None:
         ax = screw_axis(p["verts"])
         if ax is None:
@@ -188,7 +191,10 @@ def head_axis(p):
         return ax["tip"], u
     u, ways = p["axis"]
     if len(ways) != 1:
-        return None
+        if not direction:
+            return None
+        u = np.asarray(u, float)
+        ways = [1 if u["XYZ".index(direction[1])] * (1 if direction[0] == "+" else -1) > 0 else -1]
     v, u = np.asarray(p["verts"], float), np.asarray(u, float) * ways[0]
     s = v @ u
     e = np.eye(3)[int(np.argmin(np.abs(u)))]
@@ -200,6 +206,63 @@ def head_axis(p):
     return u * float(s.max()) + a * mid(a) + b * mid(b), u
 
 
+def _tubes(rows, model, cables, C):
+    """Checks a straight way in for every row (name, tip, unit vector, parts already off, tool, code, radius)."""
+    names, ptr, full, lo, hi = model
+    L, rh, hl, n = C["shaft_length_mm"], C["hand_radius_mm"], C["hand_length_mm"], len(rows)
+    at = {x: k for k, x in enumerate(names)}
+    off = np.zeros((n, len(names)), np.bool_)
+    for i, r in enumerate(rows):
+        off[i, [at[x] for x in r[3] if x in at]] = True
+    off |= np.diff(ptr) == 0
+    wire = np.array([x in cables for x in names])
+    tip, u = np.array([r[1] for r in rows]), np.array([r[2] for r in rows])
+    look = lambda skip, a, b: _nearest(full, ptr, lo, hi, tip, u, np.full(n, a), np.full(n, b), skip, 80.0)
+    # a cable bends out of the way of the tool, but the user is told that it is there
+    shaft, hand = look(off | wire, 0.05, float(L)), look(off | wire, float(L), float(L + hl))
+    near = look(off | ~wire, 0.05, float(L)) if wire.any() else None
+    out = []
+    for i, (name, tip_i, u_i, removed, tool, code, r_shaft) in enumerate(rows):
+        g_s, w_s = (None, None) if shaft[1][i] < 0 else (float(shaft[0][i]) - r_shaft, names[shaft[1][i]])
+        g_h, w_h = (None, None) if hand[1][i] < 0 else (float(hand[0][i]) - rh, names[hand[1][i]])
+        k = int(np.argmax(np.abs(u_i)))
+        out.append({
+            "direction": AXIS_NAME[(k, 1 if u_i[k] > 0 else -1)],
+            "axis": [round(float(x), 5) for x in u_i],
+            "tip": [round(float(x), 2) for x in tip_i],
+            "tool": f"{tool} {code}".strip(), "shaft_radius_mm": round(r_shaft, 2),
+            "shaft_gap_mm": None if g_s is None else round(g_s, 2),
+            "shaft_status": classify_gap(g_s, C["tight_gap_mm"]), "shaft_limited_by": w_s,
+            "hand_gap_mm": None if g_h is None else round(g_h, 2),
+            "hand_status": "blocked" if (g_h is not None and g_h < 0) else "ok",
+            "hand_limited_by": w_h,
+            "removed_before": sorted(removed - {name}),
+        })
+        if near is not None and near[1][i] >= 0 and near[0][i] < r_shaft:
+            out[-1]["cable_in_way"] = names[near[1][i]]
+    return out
+
+
+def _is_ok(r):
+    return r["shaft_status"] == "ok" and r["hand_status"] == "ok"
+
+
+def _order(plan, parts, attached):
+    """Yields (step, parts that are off or left behind when the step begins)."""
+    gone = set()
+    carried = {}
+    for a, h in attached.items():
+        carried.setdefault(h, set()).add(a)
+    for st in plan["steps"] if plan.get("ok", True) else []:
+        yield st, frozenset(gone)
+        if st.get("module"):                           # opened on the bench: everything else stays behind
+            inside = set(st["module"])
+            gone |= {n for n in parts if n not in inside and attached.get(n) not in inside}
+        else:
+            for n in (st["part"], *st.get("with", [])):
+                gone |= {n} | carried.get(n, set())
+
+
 def evaluate_clearance(parts, removal, rules, points=None):
     """
     parts   : {name: {"verts": array, "faces": array, "category": str, "bom": dict,
@@ -207,73 +270,173 @@ def evaluate_clearance(parts, removal, rules, points=None):
                       "axis": optional (unit vector, [ways out]) from core.removal.screw_axis}}
     removal : the removal json ({"plans":..., "attached":...})
     points  : optional {name: point array}; sampled from the meshes when omitted
-    Returns {"settings": ..., "fasteners": {name: {...}}, "summary": {...}}
+    Returns {"settings", "fasteners": {name: {...}}, "by_component", "unchecked", "reach", "summary"}.
+    A plan has other parts off by the time it reaches a screw than the next plan. "fasteners" holds the
+    worst case of all plans, "by_component" what differs from it for one component.
+    "reach" lists where fingers do not fit: {component: [{what, part, near}]}.
     """
-    C = rules["clearance"]
-    attached = removal.get("attached", {})
-
-    # blockers of every fastener (effective blockers, identical in every plan)
-    blockers = {}
-    for plan in removal["plans"].values():
-        away = []                                      # parts left behind when a module is on the bench
-        for st in plan.get("steps", []):
-            if st.get("module"):
-                inside = set(st["module"])
-                away = [n for n in parts if n not in inside and attached.get(n) not in inside]
+    C, attached = rules["clearance"], removal.get("attached", {})
+    cables = {n for n, p in parts.items() if (p.get("bom") or {}).get("fastener_type") == "cable"}
+    uses = {}                                          # {screw: [(component, parts off, direction)]}
+    for comp, plan in removal["plans"].items():
+        for st, gone in _order(plan, parts, attached):
             if parts.get(st["part"], {}).get("category") == "fastener":
-                blockers.setdefault(st["part"], list(st.get("was_blocked_by", [])) + away)
+                uses.setdefault(st["part"], []).append((comp, gone, st["direction"]))
 
-    rows = []
-    for name, blk in sorted(blockers.items()):
+    row, unchecked = {}, []
+    for name, seen in sorted(uses.items()):
         bom = parts[name].get("bom", {})
-        ax = head_axis(parts[name])
-        if ax is None or (bom.get("fastener_type") not in ("screw", None, "")):
-            continue                                   # clips, rivets, headless pins: not checked
-        removed = set(blk) | {a for a, h in attached.items() if h in blk} | {name}
-        rows.append((name, ax[0], ax[1], removed, *tool_for(rules, bom)))
+        if bom.get("fastener_type") not in ("screw", None, ""):
+            continue                                   # clips are checked in _reach(); rivets are drilled out
+        ax = head_axis(parts[name], seen[0][2])
+        if ax is None:
+            unchecked.append(name)
+            continue
+        always = set.intersection(*(set(g) for _, g, _ in seen)) | {a for a, h in attached.items() if h == name} | {name}
+        row[name] = (name, ax[0], ax[1], always, *tool_for(rules, bom))
 
-    out = {}
-    if rows:
-        L, rh, hl = C["shaft_length_mm"], C["hand_radius_mm"], C["hand_length_mm"]
-        names = list(parts)
-        at = {n: k for k, n in enumerate(names)}
-        P = [np.asarray(points[n], float) if points else _points(parts[n]) for n in names]
-        lo = np.array([p.min(axis=0) if len(p) else np.full(3, np.inf) for p in P])
-        hi = np.array([p.max(axis=0) if len(p) else np.full(3, np.inf) for p in P])
-        ptr = np.cumsum([0] + [len(p) for p in P])
-        skip = np.zeros((len(rows), len(names)), np.bool_)
-        for n, r in enumerate(rows):
-            skip[n, [at[x] for x in r[3] if x in at]] = True
-        # a cable bends out of the way of the tool, as it does for parts that are taken out
-        skip |= np.array([(parts[n].get("bom") or {}).get("fastener_type") == "cable" for n in names])
-        skip |= np.array([len(p) == 0 for p in P])
-        tip, u = np.array([r[1] for r in rows]), np.array([r[2] for r in rows])
-        full, n = np.vstack(P), len(rows)
-        shaft = _nearest(full, ptr, lo, hi, tip, u, np.full(n, 0.05), np.full(n, float(L)), skip, 80.0)
-        hand = _nearest(full, ptr, lo, hi, tip, u, np.full(n, float(L)), np.full(n, float(L + hl)), skip, 80.0)
-        for i, (name, tip_i, u_i, removed, tool, code, r_shaft) in enumerate(rows):
-            g_s, w_s = (None, None) if shaft[1][i] < 0 else (float(shaft[0][i]) - r_shaft, names[shaft[1][i]])
-            g_h, w_h = (None, None) if hand[1][i] < 0 else (float(hand[0][i]) - rh, names[hand[1][i]])
-            k = int(np.argmax(np.abs(u_i)))
-            out[name] = {
-                "direction": AXIS_NAME[(k, 1 if u_i[k] > 0 else -1)],
-                "axis": [round(float(x), 5) for x in u_i],
-                "tip": [round(float(x), 2) for x in tip_i],
-                "tool": f"{tool} {code}".strip(), "shaft_radius_mm": round(r_shaft, 2),
-                "shaft_gap_mm": None if g_s is None else round(g_s, 2),
-                "shaft_status": classify_gap(g_s, C["tight_gap_mm"]), "shaft_limited_by": w_s,
-                "hand_gap_mm": None if g_h is None else round(g_h, 2),
-                "hand_status": "blocked" if (g_h is not None and g_h < 0) else "ok",
-                "hand_limited_by": w_h,
-                "removed_before": sorted(removed - {name}),
-            }
+    names = list(parts)
+    P = [np.asarray(points[n], float) if points else _points(parts[n]) for n in names]
+    model = None
+    if names and sum(map(len, P)):
+        model = (names, np.cumsum([0] + [len(p) for p in P]), np.vstack([p.reshape(-1, 3) for p in P]),
+                 np.array([p.min(axis=0) if len(p) else np.full(3, np.inf) for p in P]),
+                 np.array([p.max(axis=0) if len(p) else np.full(3, np.inf) for p in P]))
+    out, by_component = {}, {}
+    if row:
+        rows = list(row.values())
+        out = {r[0]: res for r, res in zip(rows, _tubes(rows, model, cables, C))}
+        # with more parts off there is only more room: look again just where something was in the way
+        again = {}
+        for n, r in out.items():
+            if not _is_ok(r) or r.get("cable_in_way"):
+                for comp, gone, _ in uses[n]:
+                    more = frozenset(row[n][3] | gone)
+                    if more != row[n][3]:
+                        again.setdefault((n, more), []).append(comp)
+        if again:
+            keys = list(again)
+            res = _tubes([(*row[n][:3], set(off), *row[n][4:]) for n, off in keys], model, cables, C)
+            per = {}
+            for (n, off), r in zip(keys, res):
+                for comp in again[n, off]:
+                    per.setdefault(n, {})[comp] = r
+            far = lambda x: np.inf if x is None else x
+            bad = lambda r: (("blocked", "tight", "ok").index(r["shaft_status"]), r["hand_status"] != "blocked",
+                             far(r["shaft_gap_mm"]), far(r["hand_gap_mm"]))
+            for n, found in per.items():
+                every = {comp: found.get(comp, out[n]) for comp, _, _ in uses[n]}
+                out[n] = min(every.values(), key=bad)
+                for comp, r in every.items():
+                    if r is not out[n]:
+                        by_component.setdefault(comp, {})[n] = r
     summary = {
         "checked": len(out),
         "shaft_blocked": sum(1 for v in out.values() if v["shaft_status"] == "blocked"),
         "shaft_tight": sum(1 for v in out.values() if v["shaft_status"] == "tight"),
         "hand_blocked": sum(1 for v in out.values() if v["hand_status"] == "blocked"),
     }
-    return {"settings": C, "fasteners": out, "summary": summary}
+    return {"settings": C, "fasteners": out, "by_component": by_component, "unchecked": unchecked,
+            "reach": _reach(parts, removal["plans"], attached, cables, model, C) if model else {}, "summary": summary}
+
+
+def for_component(clearance, name):
+    """{screw: result} as the plan of this component meets them."""
+    return {**clearance["fasteners"], **clearance.get("by_component", {}).get(name, {})}
+
+
+# ------------------------------------------------------------------ hands
+def _reach(parts, plans, attached, cables, model, C):
+    """Where fingers do not fit: beside a component that has to be gripped, above a clip that has to be
+    pressed, above a plug that has to be pulled. The finger sizes are team assumptions, so these are
+    findings to check by hand and cost no points."""
+    names, ptr, full, _, _ = model
+    P = {n: full[ptr[k]:ptr[k + 1]] for k, n in enumerate(names)}
+    lo = {n: p.min(axis=0) for n, p in P.items() if len(p)}
+    hi = {n: p.max(axis=0) for n, p in P.items() if len(p)}
+    finger, beside, deep, up = C["finger_radius_mm"], C["grip_gap_mm"], C["grip_depth_mm"], C["shaft_length_mm"]
+    out, memo = {}, {}
+
+    def inside(a, b, skip):
+        """A part with material in the box a..b, or None."""
+        for n in lo:
+            if n in skip or n in cables or np.any(lo[n] > b) or np.any(hi[n] < a):
+                continue
+            if np.any(np.all((P[n] > a) & (P[n] < b), axis=1)):
+                return n
+        return None
+
+    def above(point, k, sg, skip, host=None):
+        """A part that keeps a finger from reaching the point along the way out, or None. The finger may
+        come down beside the point, as long as it still covers it. host: the part a plug sits in. It is
+        over the plug by nature, but a finger that comes down beside the plug does hit it."""
+        o = [x for x in range(3) if x != k]
+        near = []
+        for n in lo:
+            if n in skip or n in cables or any(lo[n][x] > point[x] + 2 * finger or hi[n][x] < point[x] - 2 * finger for x in o):
+                continue
+            s = sg * (P[n][:, k] - point[k])
+            q = P[n][(s > 0.5) & (s < up)][:, o] - point[o]
+            if len(q):
+                near.append((n, q))
+        first = None
+        for r, turn in [(0, 0), *((0.9 * finger, t) for t in np.arange(8) * np.pi / 4)]:
+            at = r * np.array([np.cos(turn), np.sin(turn)])
+            hit = next((n for n, q in near if (r or n != host) and np.any(np.hypot(*(q - at).T) < finger)), None)
+            if hit is None:
+                return None
+            first = first or hit
+        return first
+
+    def grip(name, k, sg, skip):
+        """A part that keeps the fingers from two opposite sides, or None when one pair of sides is free."""
+        a, b = lo[name], hi[name]
+        top, tall = (b[k] if sg > 0 else a[k]), min(deep, b[k] - a[k])
+        near = None
+        for o in [x for x in range(3) if x != k]:
+            q = 3 - k - o
+            wide = min(finger, (b[q] - a[q]) / 2)
+            found = None
+            for side in (1, -1):
+                x, y = np.empty(3), np.empty(3)
+                x[k], y[k] = sorted((top - sg * tall, top + sg * up))
+                x[q], y[q] = (a[q] + b[q]) / 2 - wide, (a[q] + b[q]) / 2 + wide
+                face = b[o] if side > 0 else a[o]
+                x[o], y[o] = sorted((face + side * 0.2, face + side * beside))
+                found = found or inside(x, y, skip)
+            if not found:
+                return None
+            near = near or found
+        return near
+
+    for comp, plan in plans.items():
+        steps = list(_order(plan, parts, attached))
+        for i, (st, gone) in enumerate(steps):
+            n = st["part"]
+            if n not in lo or st.get("module"):
+                continue
+            k, sg = "XYZ".index(st["direction"][1]), 1 if st["direction"][0] == "+" else -1
+            own = {n, *st.get("with", [])} | {a for a, h in attached.items() if h == n}
+            todo = []
+            if parts[n]["bom"].get("fastener_type") in ("clip", "snap") and parts[n]["category"] == "fastener":
+                todo.append(("clip", n, own))
+            todo += [("plug", c, (own | {c}) - {n}) for c in st.get("unplug", []) if c in lo]
+            if i == len(steps) - 1 and n not in cables:
+                todo.append(("grip", n, own))
+            for what, other, skip in todo:
+                key = (what, n, other, gone)
+                if key not in memo:
+                    skip = skip | gone
+                    if what == "grip":
+                        memo[key] = grip(n, k, sg, skip)
+                    else:                              # a plug sits where the cable meets the part
+                        a, b = (lo[n], hi[n]) if what == "clip" else (np.maximum(lo[n], lo[other]), np.minimum(hi[n], hi[other]))
+                        point = (a + b) / 2
+                        point[k] = max(a[k], b[k]) if sg > 0 else min(a[k], b[k])
+                        memo[key] = above(point, k, sg, skip, n)
+                if memo[key]:
+                    out.setdefault(comp, []).append({"what": what, "part": other, "near": memo[key]})
+    return out
 
 
 def part_data(parts):

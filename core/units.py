@@ -54,7 +54,8 @@ def _join(leaves, name, memo):
     if all(x.shape is not None for x in leaves):
         import cadquery as cq
         shape = cq.Compound.makeCompound([x.shape for x in leaves])
-    return Part(0, name, shape, mesh, {}, leaves[0].path, "", g, M, members=[x.name for x in leaves])
+    return Part(0, name, shape, mesh, {}, leaves[0].path, "", g, M, members=[x.name for x in leaves],
+                turn=leaves[0].turn)
 
 
 def join_units(parts):

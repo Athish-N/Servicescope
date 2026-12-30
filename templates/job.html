@@ -7,18 +7,22 @@ const ID = {{ job_id|tojson }}, TYPES = {{ types|tojson }};
 const view = document.getElementById('view');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tone = s => s >= 75 ? 'good' : s >= 50 ? 'fair' : 'bad';
-const label = c => { const t = c.replaceAll('_', ' '); return t[0].toUpperCase() + t.slice(1); };
+const LABEL = {step_count: 'handling', repair_time: 'removal time'};
+const label = c => { const t = LABEL[c] || c.replaceAll('_', ' '); return t[0].toUpperCase() + t.slice(1); };
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
 function showProgress(j) {
   if (!document.getElementById('bar'))
-    view.innerHTML = '<div class="card"><div id="msg"></div><div class="bar"><i id="bar"></i></div></div>';
+    view.innerHTML = '<div class="card"><div id="msg"></div><div class="bar"><i id="bar"></i></div><div class="actions"><button class="plain" id="stop">Cancel</button></div></div>';
   document.getElementById('msg').textContent = j.message;
+  const stop = document.getElementById('stop');
+  stop.disabled = j.message === 'Stopping';
+  stop.onclick = () => { stop.disabled = true; fetch('/cancel/' + ID, {method: 'POST'}); };
   document.getElementById('bar').style.width = (j.pct || 0) + '%';
 }
 
 function showError(text) {
-  view.innerHTML = `<div class="card"><h2 class="bad">This file could not be analysed</h2><p>${esc(text)}</p>
+  view.innerHTML = `<div class="card"><h2 class="bad">${text === 'Cancelled.' ? 'Stopped' : 'This file could not be analysed'}</h2><p>${esc(text)}</p>
     <div class="actions"><a class="btn" href="/">Try another file</a></div></div>`;
 }
 
@@ -75,20 +79,47 @@ async function showParts() {
 }
 
 /* ---------- result ---------- */
+const safety = v => v ? `<span class="${v === 'PASS' ? 'good' : v.startsWith('FAIL') ? 'bad' : 'fair'}">Safety ${esc(v)}</span>` : '';
+
+function times(c) {
+  const t = c.time;
+  return `<details><summary><b>Removal time ${Math.round(t.removal_s)} s</b></summary><div class="scroll"><table>
+      <tr><th>Task</th><th class="n">Times</th><th class="n">Seconds each</th><th class="n">Total</th><th>Source</th></tr>
+      ${t.rows.map(r => `<tr><td>${esc(r.what)}</td><td class="n">${r.count}</td><td class="n">${r.each_s}</td><td class="n">${r.total_s}</td><td class="mute">${esc(r.source)}</td></tr>`).join('')}</table></div>
+      <p class="mute">Reassembly about ${Math.round(t.reassembly_s)} s (${esc(t.reassembly_note)}).
+      ${c.recorded_min ? `Service records: ${c.recorded_min} min for the whole repair, not scored.` : ''}</p></details>`;
+}
+
+function standards(x) {
+  const line = (k, title) => `<tr><td>${title}</td><td class="n">${x[k].points} / 5</td><td>${esc(x[k].why)}</td></tr>`;
+  return `<details><summary><b>EU 2023/1669 view</b></summary><div class="scroll"><table>
+      ${line('depth', 'Disassembly depth')}${line('fasteners', 'Fasteners')}${line('tools', 'Tools')}</table></div>
+      <p class="mute">${esc(x.note)}</p></details>`;
+}
+
+function sources(s) {
+  const x = s.sensitivity;
+  return `${x ? `<div class="card"><h2>Sensitivity</h2><p>${x.low === null ? '' : `Product score ${x.low} to ${x.high}. Largest effect: ${esc(x.largest)}. `}Two components change places in ${x.order_changed} of ${x.cases} cases.</p>
+      <p class="mute">${esc(x.what)}.</p></div>` : ''}
+    ${s.basis ? `<div class="card"><details><summary><b>Where the numbers come from</b></summary><div class="scroll"><table><tr><th>Number</th><th>Value</th><th>Basis</th></tr>
+      ${s.basis.map(b => `<tr><td>${esc(b.what)}</td><td>${esc(b.value)}</td><td>${esc(b.basis)}</td></tr>`).join('')}</table></div></details></div>` : ''}`;
+}
+
 function component(c) {
   if (c.status !== 'scored')
     return `<details><summary><b>${esc(c.name)}</b><span class="mute">Not analysed</span></summary>
       <div class="inner">${esc(c.reason)}</div></details>`;
   const lost = c.justification.losses;
   return `<details><summary><b>${esc(c.name)}</b>
-      ${c.gate ? '<span class="bad">Safety rule broken</span>' : ''}
-      <span class="mute">${c.repair ? `repaired ${esc(c.repair.level)}, ` : ''}${plural(c.steps, 'step')}, ${c.minutes} min</span>
+      ${safety(c.safety)}
+      <span class="mute">${c.repair ? `repaired ${esc(c.repair.level)}, ` : ''}${plural(c.steps, 'step')}, ${c.seconds == null ? c.minutes + ' min' : 'about ' + Math.round(c.seconds) + ' s to remove'}</span>
       <span class="${tone(c.score)}"><strong>${c.score}</strong> ${esc(c.band)}</span></summary>
     <div class="inner"><p>${esc(c.justification.summary)}</p>
       ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
         ${lost.map(l => `<tr><td style="white-space:nowrap">${esc(label(l.criterion))}</td><td class="n">${l.lost}</td><td>${esc(l.why)}</td><td><code>${esc(l.formula)}</code></td></tr>`).join('')}</table></div>` : ''}
       ${c.recommendations.length ? `<h2 style="margin-top:14px">Improvements</h2><ul>${c.recommendations.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
       <h2 style="margin-top:14px">Removal order</h2><p class="mute">${c.sequence.map(s => esc(s.part) + ' ' + esc(s.direction) + (s.module ? ' (lift out the module, ' + s.module + ' parts)' : '') + (s.snap ? ' (unclip)' : '') + (s.tilt ? (s.tilt.angle ? ' (tilt ' + s.tilt.angle + '&deg;)' : ' (shift first)') : '') + (s.unplug ? ' (unplug ' + s.unplug.map(esc).join(', ') + ')' : '')).join(' &rarr; ')}</p>
+      ${c.time ? times(c) : ''}${c.standards ? standards(c.standards) : ''}
     </div></details>`;
 }
 
@@ -105,21 +136,46 @@ function showResult(j) {
     const p = s.product, c = s.confidence;
     view.innerHTML = `<div class="card">
         <div class="mute">Serviceability</div>
-        ${p.final_score === null ? `<div class="big">No score</div><div>Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.</div>`
+        ${p.final_score === null ? `<div class="big">No score</div><div>${p.withheld ? esc(p.withheld) : `Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.`}</div>`
           : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}. Parts repaired often count more.</div>${p.calculation ? `<div class="mute">${esc(p.calculation)}</div>` : ''}`}
-        ${p.gate_triggered_on.length ? `<p class="bad">Safety rule broken: ${esc(p.gate_triggered_on.join(', '))}</p>` : ''}
+        ${p.safety ? `<p>${safety(p.safety + (p.gate_triggered_on.length ? ': ' + p.gate_triggered_on.join(', ') : ''))}</p>` : ''}
         <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
-          ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="/report/${ID}">PDF report</a><a class="btn plain" href="${base + encodeURIComponent(f.report)}">Text report</a>
+          ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<span id="fixbox"></span><a class="btn plain" href="/constraints/${ID}">Constraints</a>` : ''}<a class="btn plain" href="/report/${ID}">PDF report</a><a class="btn plain" href="${base + encodeURIComponent(f.report)}">Text report</a>
           <a class="btn plain" href="${base + encodeURIComponent(f.bom)}">Parts list</a>
           ${p.final_score === null ? '' : j.partner ? `<a class="btn" target="_blank" href="/compare/${j.partner.id}/${ID}">Compare with ${esc(j.partner.name)} (${j.partner.score})</a>`
-            : `<a class="btn plain" href="/?against=${ID}">Compare with another version</a>`}</div></div>
+            : `<a class="btn plain" href="/?against=${ID}">Compare with another version</a>`}
+          ${p.final_score === null ? '' : '<button class="plain" id="freeze">Start validation test</button>'}</div><p class="bad" id="frozen" role="alert"></p></div>
       <div class="card"><h2>Analysis confidence: ${esc(c.level)}</h2>
         ${c.reasons.length ? `<ul>${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
-        <p class="mute" style="margin-top:8px">Times and weights are rule-based estimates, not yet checked against real repairs.</p></div>
-      <div class="card"><h2>Components</h2>${s.components.map(component).join('')}</div>`;
+        <p class="mute" style="margin-top:8px">Weights are team assumptions and times are for removal only. Neither has been checked against real repairs.</p></div>
+      <div class="card"><h2>Components</h2>${s.components.map(component).join('')}</div>${sources(s)}`;
   }
   const e = document.getElementById('edit');
   if (e) e.onclick = showParts;
+  const z = document.getElementById('freeze');
+  if (z) z.onclick = async () => {
+    z.disabled = true;
+    const r = await fetch('/study', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({job: ID})}).then(x => x.json()).catch(() => ({error: 'the server does not answer'}));
+    if (r.url) location.href = r.url; else { z.disabled = false; document.getElementById('frozen').textContent = r.error + '.'; }
+  };
+  if (document.getElementById('fixbox')) showFix('GET');
+}
+
+/* auto-fix runs in the background; the button shows how far it is */
+async function showFix(method) {
+  let f;
+  try { f = await (await fetch('/fix/' + ID, {method})).json(); }
+  catch { f = {state: 'none', error: 'The server does not answer'}; }
+  const box = document.getElementById('fixbox');
+  if (!box) return;
+  if (f.state === 'done') { box.innerHTML = `<a class="btn" target="_blank" href="${esc(f.url)}">Open auto-fix result</a>`; return; }
+  const busy = f.state === 'running';
+  box.innerHTML = `<button class="plain"${busy ? ' disabled' : ''}>${busy ? esc(f.message) + ' …' : 'Try auto-fix (about 1 min)'}</button>${busy && f.message !== 'Stopping' ? ' <button class="plain">Cancel</button>' : ''}${f.error ? ` <span class="bad" role="alert">Auto-fix: ${esc(f.error)}</span>` : ''}`;
+  if (busy) {
+    if (box.children[1]?.matches('button')) box.children[1].onclick = e => { e.target.disabled = true; fetch('/cancel/' + ID, {method: 'POST'}); };
+    setTimeout(() => showFix('GET'), 1500);
+  }
+  else box.firstChild.onclick = e => { e.target.disabled = true; showFix('POST'); };
 }
 
 async function poll() {

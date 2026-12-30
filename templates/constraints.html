@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block side %}<a href="/job/{{ job_id }}" style="color:var(--accent)">Back to the result</a>{% endblock %}
+{% block body %}
+<div id="view"><div class="card">Loading</div></div>
+<style>input[type=text],input[type=number]{width:100%;min-width:70px;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}</style>
+<script>
+const ID = {{ job_id|tojson }}, view = document.getElementById('view');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SIDES = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'], ASK = {'': 'Not stated', yes: 'Yes', no: 'No'};
+const LISTS = {cables: ['Cables', ['Cable', 'From', 'To', 'Longest (mm)']], thermal: ['Thermal contacts', ['Part', 'Touches']],
+  ports: ['Ports', ['Part', 'Opening at']], keep_out: ['Keep-out zones (mm, coordinates of the CAD file)', ['Name', 'X from', 'Y from', 'Z from', 'X to', 'Y to', 'Z to']]};
+let d, c;
+
+const select = (key, now, opts, title) => `<select data-k="${key}" aria-label="${esc(title)}">${Object.entries(opts).map(([k, v]) =>
+  `<option value="${esc(k)}"${k === String(now ?? '') ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+const input = (key, now, title, number) => `<input type="${number ? 'number' : 'text'}"${number ? ' step="any"' : ''} data-k="${key}" value="${esc(now)}" aria-label="${esc(title)}">`;
+const parts = (key, now, title) => select(key, now, Object.fromEntries([['', 'Choose'], ...d.names.map(n => [n, n])]), title);
+
+function cells(s, x) {
+  if (s === 'cables') return [parts('cable', x.cable, 'Cable'), parts('a', x.ends?.[0], 'From'), parts('b', x.ends?.[1], 'To'), input('max', x.max_length_mm, 'Longest', true)];
+  if (s === 'thermal') return [parts('a', x.parts?.[0], 'Part'), parts('b', x.parts?.[1], 'Touches')];
+  if (s === 'ports') return [parts('part', x.part, 'Part'), select('side', x.side ?? '+X', Object.fromEntries(SIDES.map(v => [v, v])), 'Opening at')];
+  return [input('name', x.name, 'Name'), ...['min', 'max'].flatMap(m => [0, 1, 2].map(i => input(m + i, x[m]?.[i], m + ' ' + 'XYZ'[i], true)))];
+}
+const line = (s, x) => `<tr>${cells(s, x).map(h => `<td>${h}</td>`).join('')}<td><button class="plain" data-del type="button">Remove</button></td></tr>`;
+
+function show() {
+  view.innerHTML = `<div class="card"><h2>Constraints</h2>
+    <p class="mute">Auto-fix follows these. What is not stated makes a fix "Needs engineering verification".</p>
+    ${d.problem ? `<p class="bad">The saved file could not be used: ${esc(d.problem)}</p>` : ''}
+    <div class="scroll"><table id="parts"><tr><th style="min-width:170px">Part</th><th style="min-width:130px">Position</th><th style="min-width:140px">Condition</th><th style="min-width:170px">Mounts</th>
+      <th>Fewest screws</th><th style="min-width:130px">Snap fit allowed</th><th style="min-width:130px">Opening allowed</th></tr>
+      ${d.parts.map(p => { const r = c.parts[p.name] || {}; return `<tr data-part="${esc(p.name)}"><td>${esc(p.name)}<br><span class="mute">touches ${esc(p.touches.slice(0, 4).join(', ') || 'nothing')}${p.touches.length > 4 ? ' and ' + (p.touches.length - 4) + ' more' : ''}</span></td>
+        <td>${select('position', r.position, {'': 'Not stated', fixed: 'Fixed', movable: 'Movable', conditional: 'Conditional'}, 'Position of ' + p.name)}</td>
+        <td>${input('condition', r.condition, 'Condition of ' + p.name)}</td>
+        <td>${input('mounts', (r.mounts || []).join('; '), 'Mounts of ' + p.name + ', separated by ;')}</td>
+        <td>${p.screws ? input('min_screws', r.min_screws, 'Fewest screws of ' + p.name + ' (now ' + p.screws + ')', true) + `<span class="mute">of ${p.screws}</span>` : ''}</td>
+        <td>${p.structure && p.screws ? select('snap_fit', r.snap_fit, ASK, 'Snap fit for ' + p.name) : ''}</td>
+        <td>${p.structure ? select('opening', r.opening, ASK, 'Opening in ' + p.name) : ''}</td></tr>`; }).join('')}</table></div>
+    <p class="mute">Mounts: part names separated by ;. Yes means that you have checked the strength.</p></div>
+    ${Object.entries(LISTS).map(([s, [title, heads]]) => `<div class="card"><h2>${title}</h2><div class="scroll"><table data-list="${s}"><tr>${heads.map(h => `<th>${h}</th>`).join('')}<th></th></tr>
+      ${c[s].map(x => line(s, x)).join('')}</table></div>
+      <div class="actions"><button class="plain" type="button" data-add="${s}">Add</button></div>
+      <label class="check"><input type="checkbox" data-done="${s}"${c.complete.includes(s) ? ' checked' : ''}> This list names all of them (tick it also when there are none)</label></div>`).join('')}
+    <div class="card"><button id="save">Save</button> <a class="btn plain" href="/files/${ID}/constraints.yaml" id="file"${d.saved ? '' : ' hidden'}>constraints.yaml</a>
+      <p id="msg" role="status" style="margin:10px 0 0"></p></div>`;
+  view.querySelectorAll('[data-add]').forEach(b => b.onclick = () =>
+    view.querySelector(`[data-list="${b.dataset.add}"] tbody`).insertAdjacentHTML('beforeend', line(b.dataset.add, {})));
+  view.onclick = e => { if (e.target.matches('[data-del]')) e.target.closest('tr').remove(); };
+  document.getElementById('save').onclick = save;
+}
+
+function read() {
+  const out = {parts: {}, complete: []}, num = v => v === '' ? null : +v;
+  const row = tr => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map(e => [e.dataset.k, e.value.trim()]));
+  view.querySelectorAll('[data-part]').forEach(tr => {
+    const r = row(tr);
+    r.mounts = (r.mounts || '').split(';').map(s => s.trim()).filter(Boolean);
+    if (r.min_screws) r.min_screws = +r.min_screws;
+    const kept = Object.fromEntries(Object.entries(r).filter(([, v]) => v !== '' && v !== undefined && !(Array.isArray(v) && !v.length)));
+    if (Object.keys(kept).length) out.parts[tr.dataset.part] = kept;
+  });
+  for (const s in LISTS) {
+    out[s] = [...view.querySelectorAll(`[data-list="${s}"] tr`)].slice(1).map(row).map(r =>
+      s === 'cables' ? {cable: r.cable, ends: [r.a, r.b], max_length_mm: num(r.max)} : s === 'thermal' ? {parts: [r.a, r.b]} : s === 'ports' ? r
+        : {name: r.name, min: [0, 1, 2].map(i => num(r['min' + i])), max: [0, 1, 2].map(i => num(r['max' + i]))});
+    if (view.querySelector(`[data-done="${s}"]`).checked) out.complete.push(s);
+  }
+  return out;
+}
+
+async function save() {
+  const msg = document.getElementById('msg');
+  let r;
+  try { r = await fetch(`/constraints/${ID}/data`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(read())}); }
+  catch { msg.className = 'bad'; msg.textContent = 'The server does not answer.'; return; }
+  const a = await r.json();
+  msg.className = r.ok ? 'good' : 'bad';
+  msg.textContent = r.ok ? 'Saved. Run auto-fix on the result page to use them.' : a.error;
+  if (r.ok) document.getElementById('file').hidden = false;
+}
+
+(async () => {
+  const r = await fetch(`/constraints/${ID}/data`);
+  if (!r.ok) { view.innerHTML = '<div class="card bad">The parts of this run could not be read. Upload the file again.</div>'; return; }
+  d = await r.json(); c = d.constraints; show();
+})();
+</script>
+{% endblock %}

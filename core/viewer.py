@@ -75,7 +75,7 @@ def build_data(parts, removal, score, clearance=None):
     for comp, p in score["parts"].items():
         scores[comp] = {
             "final": p["final_score"], "weighted": p["weighted_score"], "band": p["band"],
-            "gate": p["gate_triggered"], "criteria": p["criteria"],
+            "gate": p["gate_triggered"], "safety": p.get("safety"), "time": p.get("time"), "criteria": p["criteria"],
             "reason": p["reason"], "justification": p["justification"],
             "recommendations": p["recommendations"], "metrics": p["metrics"],
             "trace": p["trace"],
@@ -100,6 +100,17 @@ def build_data(parts, removal, score, clearance=None):
         "shapes": shapes, "parts": placed,
         "tilted": removal.get("tilted", {}),
     }
+
+
+def blind(page):
+    """A finished 3D view without any prediction in it, for people who have not answered yet."""
+    head, rest = page.split("const D = ", 1)
+    data, end = json.JSONDecoder().raw_decode(rest)
+    keep = {k: data[k] for k in ("fixed", "shapes", "parts", "category")}
+    keep["bom"] = {n: {k: b.get(k, "") for k in ("description", "material")} for n, b in data["bom"].items()}
+    keep.update(blind=True, meta={"step_file": data["meta"].get("step_file", "")}, product={}, subsystems={}, attached={}, plans={},
+                components=[], heat={}, needed_by={}, scores={}, clearance={}, clearance_settings={}, tilted={})
+    return head + "const D = " + json.dumps(keep, separators=(",", ":")).replace("<", "\\u003c") + rest[end:]
 
 
 def build_html(data):
@@ -191,6 +202,8 @@ const ROLE_COLOR = {target:0x3fb950, obstruction:0xf85149, fastener:0xf0a030};
 const CLR_COLOR = {blocked:0xd946ef, tight:0xd4a000};
 const CRITERIA = ['access','step_count','fastener_complexity','replaceability',
                   'repair_time','ergonomics','modularity','safety'];
+const LABEL = {step_count: 'handling', repair_time: 'removal time'};
+const verdict = v => v ? `<div>Safety: <b style="color:${v === 'PASS' ? '#3fb950' : v === 'FAIL' ? '#f85149' : '#97a3b3'}">${esc(v)}</b></div>` : '';
 
 /* ---------- scene ---------- */
 const view = $('view');
@@ -270,6 +283,7 @@ function renderProduct() {
   const p = D.product;
   let h = `<h3>Product score</h3><div><span class="big" style="color:${scoreColor(p.final_score)}">${show(p.final_score)}</span>
     <span class="mute"> / 100</span><span class="band">${esc(p.band)}</span></div>`;
+  h += verdict(p.safety);
   if (p.gate_triggered_on.length)
     h += `<div class="gate">Safety gate triggered: ${esc(p.gate_triggered_on.join(', '))}</div>`;
   if (D.confidence) h += `<div class="mute">Confidence: ${esc(D.confidence.level)}, from ${p.scored} of ${p.components} components</div>`;
@@ -287,12 +301,13 @@ function renderScore(comp) {
   if (s.final === null) { $('score').innerHTML = `<h3>${esc(comp)}</h3><b>Not analysed</b><div class="mute">${esc(s.reason)}</div>`; return; }
   let h = `<h3>${esc(comp)} score</h3><div><span class="big" style="color:${scoreColor(s.final)}">${s.final}</span>
     <span class="mute"> / 100</span><span class="band">${esc(s.band)}</span></div>`;
+  h += verdict(s.safety);
   if (s.gate) h += `<div class="gate">Safety gate applied (weighted score was ${s.weighted})</div>`;
   if (s.justification) h += `<div>${esc(s.justification.summary)}</div>`;
   h += '<h3>Points per criterion</h3>';
   CRITERIA.forEach(c => {
     const k = s.criteria[c];
-    h += `<div class="crit"><div class="head"><span>${c.replace('_',' ')}</span>
+    h += `<div class="crit"><div class="head"><span>${LABEL[c] || c.replace('_',' ')}</span>
       <span><b>${k.score}</b> &times; ${(k.weight*100).toFixed(0)}% = <b>${k.contribution}</b> pts</span></div>
       <div class="bar"><div style="width:${k.score}%;background:${scoreColor(k.score)}"></div></div>
       <div class="why">${esc(k.why)}<br><code>${esc(k.formula)}</code></div></div>`;
@@ -303,8 +318,8 @@ function renderScore(comp) {
   const t = s.trace || {};
   h += `<h3>Traceability</h3><div class="mute">part <code>${esc(t.part || comp)}</code>,
     BOM line <code>${esc(t.bom_line || '-')}</code>, rule version <code>${esc(t.rule_version || '-')}</code><br>
-    STEP <code>${esc(t.step_file || '-')}</code> (sha ${esc(t.step_sha256 || '-')})<br>
-    rules sha <code>${esc(t.rules_sha256 || '-')}</code>, service record: ${t.service_record ? esc(JSON.stringify(t.service_record)) : 'none'}</div>`;
+    STEP <code>${esc(t.step_file || '-')}</code> (sha ${esc((t.step_sha256 || '-').slice(0, 12))})<br>
+    rules sha <code>${esc((t.rules_sha256 || '-').slice(0, 12))}</code>, service record: ${t.service_record ? esc(JSON.stringify(t.service_record)) : 'none'}</div>`;
   $('score').innerHTML = h;
 }
 
@@ -474,8 +489,20 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight; besidePanel();
 });
 
-renderProduct();
-showHeat();
+if (D.blind) {                           // for people who rate the product: parts can be hidden, nothing is predicted
+  $('meta').textContent = D.meta.step_file;
+  $('mHeat').textContent = 'Hide the selected part'; $('mComp').textContent = 'Show all parts'; $('mHeat').classList.remove('on');
+  document.querySelectorAll('#panel h3').forEach(h => h.style.display = 'none');
+  let chosen = null;
+  const plain = () => D.parts.forEach(p => { const on = meshes[p.name].visible; style(p.name, p.name === chosen ? 0x58a6ff : 0x8899aa, 1); meshes[p.name].visible = on; });
+  showPart = n => { chosen = n; plain(); $('partInfo').innerHTML = `<p><b>${esc(n)}</b><br><span class="mute">${esc((D.bom[n] || {}).description || '')}</span></p>`; };
+  $('mHeat').onclick = () => { if (chosen) { meshes[chosen].visible = false; chosen = null; $('partInfo').innerHTML = ''; } };
+  $('mComp').onclick = () => { D.parts.forEach(p => meshes[p.name].visible = true); plain(); };
+  $('mComp').onclick();
+} else {
+  renderProduct();
+  showHeat();
+}
 (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
 </script>
 </body>

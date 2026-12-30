@@ -2,7 +2,7 @@
 # Every criterion gives a 0-100 score (100 = easiest to service).
 # Final part score = sum(weight x criterion score), then the safety gate is applied.
 
-version: "0.4"
+version: "0.5"
 description: "Baseline rule set for a small appliance (controlled test assembly)"
 
 criteria_weights:          # must add up to 1.0
@@ -15,43 +15,52 @@ criteria_weights:          # must add up to 1.0
   modularity: 0.10
   safety: 0.15
 
-access:
-  per_obstructing_part: 25          # points lost per non-fastener part removed first
+access:                             # covers and brackets; other components count under replaceability
+  per_obstructing_part: 25          # points lost per cover, bracket ... removed first
 
-step_count:
-  full_scale_steps: 25              # score reaches 0 at this many steps
+step_count:                         # handling: turning the product, unplugging, unclipping, tilting
+  full_scale_steps: 8               # score reaches 0 at this many handling moves
 
-fastener_complexity:
+fastener_complexity:                # the hardest fastener in the way, and how many kinds of tool; not how many fasteners
   type_weight: {screw: 1.0, clip: 0.6, rivet: 2.0, snap: 0.6}
   drive_multiplier: {Phillips: 1.0, Torx: 1.2, Hex: 1.1, security: 2.5, none: 1.0}
   size_multiplier: {M2: 1.2, M2.5: 1.1, M3: 1.0, M4: 0.9, M5: 0.9}
-  penalty_per_point: 4              # points lost per complexity point
+  penalty_per_point: 20             # points lost per complexity point of the hardest fastener
+  penalty_per_extra_tool: 10        # each extra tool type beyond the first
 
 replaceability:
-  per_obstructing_component: 20     # a working component (PCB...) must be disturbed
+  per_obstructing_component: 40     # a working component (PCB...) must be disturbed
   per_adhesive_on_part: 15          # label / pad stuck to the part itself
 
-repair_time:                        # rule-based estimate, minutes
-  setup_min: 2.0
-  per_fastener_min: {screw: 0.5, clip: 0.3, nut: 0.2, washer: 0.05}   # nut, washer: on top of their screw
-  default_fastener_min: 0.4
-  part_lift_min: 0.4
-  adhesive_peel_min: 0.5
-  unclip_min: 0.3                  # one snapped-on lid
-  tilt_min: 0.3                    # one part that has to be shifted and tilted out
-  unplug_min: 0.25                 # one cable connector
-  min_service_records: 3           # real repair times replace the estimate from this many records on
-  tool_change_min: 0.3              # per extra driver / bit that has to be swapped in
-  target_max_min: 15                # score reaches 0 at this time
+times:                              # seconds per task; removal only. How they are added up: core/edim.py
+  tool_change:  {s: 1.4, source: "Table 4 of doi 10.1007/s13243-023-00124-1, from the eDiM reports"}
+  hidden:       {s: 3.6, source: "Table 4 of doi 10.1007/s13243-023-00124-1, from the eDiM reports"}
+  turn:         {s: 1.8, source: "Table 4 of doi 10.1007/s13243-023-00124-1, from the eDiM reports; product under 2 kg"}
+  turn_heavy:   {s: 3.6, source: "Table 4 of doi 10.1007/s13243-023-00124-1, from the eDiM reports; product of 2 to 4 kg"}
+  position:     {s: 1.4, source: "Table 4 of doi 10.1007/s13243-023-00124-1, from the eDiM reports"}
+  remove:       {s: 1.4, source: "Table 4 of doi 10.1007/s13243-023-00124-1, from the eDiM reports"}
+  screw_short:  {s: 5.0, source: "Table 5 of doi 10.1007/s13243-023-00124-1, from the eDiM reports; hand driver, up to 6 mm, shorter than 2 x its thickness"}
+  screw_medium: {s: 5.8, source: "Table 5 of doi 10.1007/s13243-023-00124-1, worked out by its authors; 2 to 3 x its thickness"}
+  screw_long:   {s: 7.2, source: "Table 5 of doi 10.1007/s13243-023-00124-1, worked out by its authors; 3 to 5 x its thickness"}
+  clip:         {s: 1.1, source: "Table 5 of doi 10.1007/s13243-023-00124-1, from the eDiM reports; snap fit of 5 to 20 N by hand"}
+  plug:         {s: 0.4, source: "Table 5 of doi 10.1007/s13243-023-00124-1, from the eDiM reports; under 5 N by hand"}
+  rivet:        {s: 30.0, source: "Team assumption: no published value found. Drilled out, so slower than any screw"}
+  nut:          {s: 5.0, source: "Team assumption: no published value found. Taken like a short screw"}
+  glue:         {s: 30.0, source: "Team assumption: no published value found. Old rule value of 0.5 min"}
+  tilt:         {s: 1.8, source: "Team assumption: no published value found. Taken like turning the product"}
+
+repair_time:
+  target_max_min: 3                 # score reaches 0 at this removal time
+  reassembly_factor: 1.0            # reassembly = this x removal; shown only, never scored
+  min_service_records: 3            # real repair times are shown from this many records on
+  many_steps: 25                    # more steps than this: a technician may know a shorter way
 
 ergonomics:
   penalty_per_mm_depth: 1.0         # reach depth below the housing opening
-  penalty_per_extra_tool: 10        # each extra tool type beyond the first
   deep_reach_flag_mm: 30
 
 modularity:
   per_extra_interface: 8            # touching parts beyond the first (fasteners excluded)
-  per_direct_fastener: 4
 
 tools:                              # fastener drive -> tool
   Phillips: "Phillips screwdriver"
@@ -90,6 +99,9 @@ clearance:                          # tool and hand room around every screw (cor
   shaft_diameter_mm: {PH0: 3.0, PH1: 4.5, PH2: 6.0, PH3: 8.0, T6: 2.5, T8: 3.0, T10: 3.5, T20: 5.0,
                       T25: 5.5, T30: 6.0, T40: 7.0, "1.5 mm": 1.5, "2 mm": 2.0, "2.5 mm": 2.5,
                       "3 mm": 3.0, "4 mm": 4.0, "5 mm": 5.0, "6 mm": 6.0}
+  finger_radius_mm: 8               # team assumption: room a fingertip needs above a clip or a plug
+  grip_gap_mm: 12                   # team assumption: room beside a component to grip it ...
+  grip_depth_mm: 10                 # ... down to this depth. Finger findings cost no points
   penalties:                        # taken off the ergonomics score, per screw in the plan
     per_shaft_blocked: 15
     per_shaft_tight: 3
@@ -121,6 +133,18 @@ design:                              # what auto-fix has to respect, see core/de
   cooling_distance_mm: 30            # a fan this close to a part it faces is taken to cool it
   heat_distance_mm: 20               # warn when a sensitive part ends up closer than this
 
+fixes:                               # sizes used for suggested changes, see core/fixes.py; never scored
+  screws_kept: 4                     # when nobody has said how many a part needs
+  snap_fits: 4
+  opening_play_mm: 0.5               # around the part that has to pass
+  lid_play_mm: 0.3
+  lid_rim_mm: 2
+  lid_min_mm: 1.5
+  lid_max_mm: 3
+  wall_max_mm: 10
+  head_width_per_dia: 1.9            # screw head compared with the thread
+  head_height_per_dia: 0.8
+
 bands:                              # label by score
   - {min: 75, label: "Good"}
   - {min: 50, label: "Fair"}
@@ -132,3 +156,24 @@ confidence:                         # how far a result can be trusted (core/scor
   high_min_coverage: 1.0            # share of components that could be analysed
   low_below_coverage: 0.7
   low_above_unsure: 0.2             # share of parts whose type is still a guess
+
+basis:                              # where every number above comes from; shown to the user
+  - {path: criteria_weights, what: "Weight of each criterion", basis: "Team assumption; the sensitivity check shows what a change does"}
+  - {path: access, what: "Points per cover or bracket in the way", basis: "Team assumption"}
+  - {path: step_count, what: "Handling moves until the score is 0", basis: "Team assumption"}
+  - {path: fastener_complexity, what: "Difficulty of fasteners and tools", basis: "Team assumption; that the hardest one counts follows Regulation (EU) 2023/1669, Annex IV point 5"}
+  - {path: replaceability, what: "Points per other component disturbed, per glued item", basis: "Team assumption; a component counts at least as much as a cover"}
+  - {path: repair_time.target_max_min, what: "Removal time at which the score is 0 (minutes)", basis: "Team assumption"}
+  - {path: repair_time.reassembly_factor, what: "Reassembly compared with removal", basis: "Team assumption, not calibrated, not scored"}
+  - {path: repair_time.min_service_records, what: "Service records needed to show a real time", basis: "Team assumption"}
+  - {path: repair_time.many_steps, what: "Steps from which a remark is made", basis: "Team assumption, not scored"}
+  - {path: ergonomics, what: "Points per mm of depth", basis: "Team assumption"}
+  - {path: modularity, what: "Points per extra part touched", basis: "Team assumption"}
+  - {path: safety.gate, what: "Highest score with a broken safety rule", basis: "Team assumption"}
+  - {path: safety.rules, what: "Most steps to reach a lithium battery", basis: "Team assumption, not from a standard"}
+  - {path: clearance, what: "Room for screwdriver, hand and fingers (mm, points)", basis: "Team assumption"}
+  - {path: repair_frequency, what: "How much often repaired parts count", basis: "Team assumption"}
+  - {path: design, what: "Distances for fans and heat (mm)", basis: "Team assumption, not scored"}
+  - {path: fixes, what: "Sizes used for suggested changes (mm)", basis: "Team assumption, not scored"}
+  - {path: bands, what: "Limits of Good, Fair, Poor", basis: "Team assumption"}
+  - {path: confidence, what: "Limits of the confidence levels", basis: "Team assumption"}

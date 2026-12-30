@@ -78,7 +78,7 @@ def test_board_moves_with_its_standoffs():
     r = fixes("A")
     move = r["moves"][0]
     assert move["move"] == "PCB" and {f"STANDOFF_{i}" for i in range(1, 5)} <= set(move["with"])
-    assert r["reachable"] == pytest.approx(74.4) and move["changes"]["BATTERY"]["score"][0] == 30
+    assert r["reachable"] == pytest.approx(83.3) and move["changes"]["BATTERY"]["score"][0] == 30
     assert any("HARNESS" in c for c in move["checks"])
 
 

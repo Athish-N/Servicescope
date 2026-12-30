@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block side %}<span class="mute">Validation</span>{% endblock %}
+{% block body %}
+{% if studies is defined %}
+<div class="card"><h2>Validation tests</h2>
+  {% if studies %}<div class="scroll"><table><tr><th>Files</th><th>Predictions frozen</th></tr>
+  {% for s in studies %}<tr><td><a href="/study/{{ s.id }}">{{ s.name }}</a></td><td>{{ s.at }}</td></tr>{% endfor %}</table></div>
+  {% else %}<p class="mute">None yet. Open a result and choose Start validation test.</p>{% endif %}</div>
+{% else %}
+{% if problem %}<div class="card bad" role="alert">{{ problem }}</div>{% else %}
+<div class="card"><h2>Test the predictions</h2>
+  <p>Predictions frozen at {{ d.frozen_at.replace("T", " ").replace("+00:00", " UTC") }}. Send this fingerprint to your mentor now: it shows later that nothing was changed.<br><code>{{ d.digest }}</code></p>
+  <p class="mute">Fill in the forms before anyone looks at a score. The forms do not show the predictions.</p>
+  <div class="actions"><a class="btn" href="/study/{{ id }}/rate">Rate the components</a><a class="btn" href="/study/{{ id }}/observe">Blocking parts</a>
+    <a class="btn" href="/study/{{ id }}/checklist">Checklist by hand</a><a class="btn" href="/study/{{ id }}/time">Time a video</a></div></div>
+{% for n in notes %}<div class="card fair">Note: {{ n }}.</div>{% endfor %}
+<div class="card"><h2>What may be claimed</h2><div class="scroll"><table>
+  <tr><th style="min-width:220px">Claim</th><th style="min-width:110px">Target</th><th class="n">Result</th><th class="n">95% interval</th><th style="min-width:120px">Data</th><th style="min-width:110px">Verdict</th></tr>
+  {% for c in claims %}<tr><td>{{ c.claim }}{% if c.note %}<br><span class="mute">{{ c.note }}</span>{% endif %}</td><td>{{ c.target }}</td><td class="n">{{ c.result }}</td>
+    <td class="n">{{ c.interval }}</td><td>{{ c.data }}</td>
+    <td class="{{ 'good' if c.verdict == 'MET' else 'bad' if c.verdict == 'NOT MET' else 'mute' }}">{{ c.verdict }}</td></tr>{% endfor %}</table></div>
+  <p class="mute" style="margin-top:8px">The targets for ranking, time and recall come from the project abstract. The smallest amounts of data are the team's own choice.</p></div>
+<div class="card"><details><summary><b>Files and fingerprints</b></summary><div class="scroll"><table>
+  <tr><td>Program</td><td><code>{{ d.code_sha256 }}</code>{% if d.git_commit %}<br><span class="mute">git {{ d.git_commit }}</span>{% endif %}</td></tr>
+  <tr><td>Rules {{ d.rule_version }}</td><td><code>{{ d.rules_sha256 }}</code></td></tr>
+  {% for v, x in d.versions.items() %}<tr><td>{{ v }}: {{ x.step_file }}</td><td><code>{{ x.step_sha256 }}</code></td></tr>
+  <tr><td>{{ v }}: parts list</td><td><code>{{ x.bom_sha256 }}</code></td></tr>{% endfor %}
+  <tr><td>Predictions</td><td><code>{{ d.digest }}</code></td></tr></table></div>
+  <div class="actions"><a class="btn plain" href="/study/{{ id }}/files/predictions.json">Predictions</a>
+  {% for f in files %}<a class="btn plain" href="/study/{{ id }}/files/{{ f }}">{{ f }}</a>{% endfor %}</div></details></div>
+{% endif %}{% endif %}
+{% endblock %}

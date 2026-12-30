@@ -7,17 +7,19 @@ split instead:
     ball in place of every solid; it is read normally, so all STEP dialects keep working
   - the real solids go into several small files that worker processes read, mesh and measure
 Repeated parts are meshed once. Geometry this cannot split stays in the skeleton and is read
-the normal way, so nothing is dropped silently.
+the normal way. A part without readable geometry is returned with geom None, so that it can be reported.
 """
 import os
 import re
 import tempfile
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, TimeoutError
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import numba as nb
 import numpy as np
+
+from core import cancel
 
 ANGLE = 0.5                       # rad between facets; the distance error is limited by tol anyway
 SPLIT_FROM_BYTES = 8_000_000      # smaller files are faster without worker processes
@@ -443,8 +445,24 @@ def _merge(ms, weld=False):
                      "n_faces": sum(m["surf"]["n_faces"] for m in ms)}}
 
 
+def _result(job, pool):
+    """The result of a worker; when the user cancels, the workers are stopped instead of waited for."""
+    while True:
+        try:
+            cancel.check()
+            return job.result(timeout=0.3)
+        except TimeoutError:
+            if job.done():                                   # the worker itself failed with a timeout
+                raise
+        except cancel.Cancelled:
+            for p in list(pool._processes.values()):
+                p.terminate()
+            raise
+
+
 def read(path, tol=0.1, workers=None, shapes=False):
-    """Returns [{name, product, path, geom, matrix}] for every part, geom shared by repeated parts."""
+    """Returns [{name, product, path, geom, matrix}] for every part, geom shared by repeated parts.
+    geom is None for a part whose geometry cannot be read."""
     size = Path(path).stat().st_size
     workers = workers or max(1, min(6, (os.cpu_count() or 2) // 2))
     with tempfile.TemporaryDirectory(prefix="servicescope_") as tmp:
@@ -462,7 +480,7 @@ def read(path, tol=0.1, workers=None, shapes=False):
                     running = [pool.submit(_read_solids, (f, tol, tmp)) for f in jobs]
                     leaves = _tree(source)
                     for x in running:
-                        for k, g in x.result():
+                        for k, g in _result(x, pool):
                             got.setdefault(k, []).append(g)
             except BrokenProcessPool:                        # a worker ran out of memory: read it the normal way
                 got = {}
@@ -481,7 +499,7 @@ def read(path, tol=0.1, workers=None, shapes=False):
                     out.append({"name": f"PART_{i + 1:03d}", "product": "", "path": [], "nodes": [], "geom": g, "matrix": M})
                     if shapes:
                         out[-1]["shape"] = _placed(x, M)
-                return [x for x in out if len(x["geom"]["faces"])]
+                return [x if len(x["geom"]["faces"]) else {**x, "geom": None} for x in out]
         out, done = [], {}
         for inst, product, trail, nodes, shape, M in leaves:
             key = id(shape)
@@ -494,8 +512,7 @@ def read(path, tol=0.1, workers=None, shapes=False):
                         m = measure(shape, tol, tmp)
                         geoms = [m] if len(m["faces"]) else []
                 done[key] = _merge(geoms) if geoms else None
-            if done[key] is not None:
-                out.append({"name": inst, "product": product, "path": trail, "nodes": nodes, "geom": done[key], "matrix": M})
-                if shapes:
-                    out[-1]["shape"] = _placed(shape, M)
+            out.append({"name": inst, "product": product, "path": trail, "nodes": nodes, "geom": done[key], "matrix": M})
+            if shapes and done[key] is not None:
+                out[-1]["shape"] = _placed(shape, M)
     return out

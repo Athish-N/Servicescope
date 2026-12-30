@@ -12,16 +12,17 @@ Built for **L&T TECHgium**: serviceability evaluation from design data.
 
 - **Removal order:** which parts must come off first, and in which direction
 - **Explained score:** eight weighted criteria, each with its reason and calculation
-- **Safety rules:** limits the score when a lithium battery is hard to reach
+- **Safety PASS or FAIL:** limits the score when a lithium battery is hard to reach
 - **Tool and hand room:** checks whether a screwdriver and a hand fit at each screw
 - **Design comparison:** shows what improved between two versions
 - **Repair frequency:** parts that are repaired often, such as the battery, count more in the product score
-- **Auto-fix:** suggests moves that make repairs easier, refuses unrealistic ones, and saves the better design as a new STEP file
+- **Auto-fix:** suggests design changes that make repairs quicker, gives each a verdict, follows your constraints, and saves the changed design as a new STEP file with a change list
 - **Part identification:** uses your parts list, part names and shapes. Unclear parts are shown to you, not guessed
 - **Remembers corrections:** a part you have identified once is recognised by its shape in later files. This list stays on your computer
+- **Validation test:** freezes the predictions with file fingerprints, then compares them with blind ratings, observed blocking parts and video timings. With too little data it makes no claim
 - **PDF report:** scores, reasons and removal order, ready to print
-- **Real repair times:** uses your service records instead of the estimate when a part has at least three
-- **Large products:** a 3D printer with 1,414 parts takes about 2 minutes the first time and 20 to 40 seconds after that
+- **Real repair times:** shows your service records beside the estimate when a part has at least three
+- **Large products:** a 3D printer with 1,414 parts takes a few minutes the first time and 20 seconds to 2 minutes after that, depending on the computer
 
 ## Screenshots
 
@@ -39,30 +40,27 @@ Built for **L&T TECHgium**: serviceability evaluation from design data.
 
 **Comparing two versions**
 
-![Version A scores 61.9 and version B scores 74.4](docs/images/compare.png)
+![Version A scores 68.2 and version B scores 83.3](docs/images/compare.png)
 
 **Auto-fix**
 
-![Moving the circuit board with its standoffs raises the score from 61.9 to 74.4](docs/images/autofix.png)
+![Possible changes to version A, each with its verdict, time saved and new score](docs/images/autofix.png)
 
 ## Install
 
-You need Python 3.13. These commands are for Windows PowerShell, from the project folder.
+On a Windows PC, download the project and double-click `start.bat`, or run this in the project folder:
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\start.bat
 ```
+
+The first time it sets everything up, which needs the internet and about 2 GB. After that it only starts the program and opens the page. It needs 64-bit Python 3.13 and offers to install it if it is missing.
 
 ## Use
 
 **Web page**
 
-```powershell
-.\.venv\Scripts\python.exe app.py
-```
-
-1. Open http://127.0.0.1:5000.
+1. Run `start.bat`. The page is at http://127.0.0.1:5000.
 2. Choose a STEP file and, if you have one, its parts list. To try it out, use `appliance_revA.step` and `bom_revA.csv` from `assemblies/output/`.
 3. Check any unclear parts, then read the score.
 
@@ -82,6 +80,21 @@ Then open `runs/AB/dashboard.html`.
 
 In the part list, open **Repair and position** to say how often a component is repaired, lock it in place, or keep it next to another part. You can also add the columns `repair` (often, sometimes, rarely), `position` (locked, free) and `keep_near` (part names, separated by `;`) to the parts list.
 
+**Test the predictions**
+
+On a result page, choose **Start validation test**. The predictions are frozen together with SHA-256 fingerprints of the program, the rules, the CAD file and the parts list. Then people fill in four forms that never show a prediction:
+
+| Form | What it gives |
+|---|---|
+| Rate the components | Rank correlation with the experts, with a 95% interval, and how far they agree with each other |
+| Blocking parts | How many of the parts that must come off were found (recall), and how many named parts were right (precision) |
+| Checklist by hand | The simple method the tool has to beat |
+| Time a video | Time error, and predicted against measured saving between two versions. The video stays in your browser and is never uploaded |
+
+A claim needs at least 10 components rated by 3 people, 6 components timed 3 times, or 10 blocking parts. These minimums are the team's own choice. Below them the page says TOO LITTLE DATA. The method is described in [validation/README.txt](validation/README.txt).
+
+**Saved results** stay on your computer until you delete them on the **Saved results** page. Only uploads that never got a result are removed by themselves, after a day.
+
 ## How it works
 
 ```mermaid
@@ -99,11 +112,36 @@ The score comes from fixed rules in [rules/rules.yaml](rules/rules.yaml), so the
 | Criterion | Weight | | Criterion | Weight |
 |---|---|---|---|---|
 | Access | 15% | | Fastener complexity | 10% |
-| Step count | 15% | | Replaceability | 10% |
-| Repair time | 15% | | Ergonomics | 10% |
+| Handling | 15% | | Replaceability | 10% |
+| Removal time | 15% | | Ergonomics | 10% |
 | Safety | 15% | | Modularity | 10% |
 
+Each criterion measures something different: the number of screws and parts counts once, in the removal time. Handling means turning, unplugging, unclipping and tilting.
+
+**Removal time** adds up small standard tasks in seconds, following the eDiM method, with values as printed in [this open article](https://doi.org/10.1007/s13243-023-00124-1). Rivets, nuts, glue and tilting have no published value here and are marked as team assumptions. Reassembly is shown separately and never scored.
+
+**Every result also shows** safety PASS or FAIL, how much the score changes when weights and times change by 50%, the source of every number, and a view aligned with Regulation (EU) 2023/1669 (not a certification; that regulation covers smartphones and tablets only).
+
 The product score is a weighted average of the components. Parts repaired often count 3 times, sometimes 2 times and rarely once. These numbers are assumptions based on the kind of part. You can change them, and with 10 or more service records the records decide.
+
+### What auto-fix tries
+
+- Move a part together with its mounts
+- Fewer screws
+- One screw type, so no second tool is needed
+- Snap fits instead of screws
+- An access hatch, or a hatch on another side so the part comes out a different way
+
+After each change the geometry is rebuilt and collisions, support, constraints, removal order, safety and score are checked again. The list is sorted by time saved per drawing that has to change.
+
+| Verdict | Meaning |
+|---|---|
+| Feasible | Everything needed is stated and passes |
+| Feasible with modifications | It passes, but something must be altered in CAD, such as screw holes |
+| Needs engineering verification | It passes, but something needed was not stated |
+| Infeasible | A check fails. The page says which one |
+
+Use the **Constraints** button to state what the CAD file does not say: fixed parts, mounts, cable lengths, thermal contacts, ports and keep-out zones. They are saved in `constraints.yaml`.
 
 ### When auto-fix refuses a move
 
@@ -121,21 +159,24 @@ The test appliance has 38 parts. In version A the battery sits under the circuit
 
 | | Version A | Version B |
 |---|---|---|
-| Product score | 61.9 | **74.4** |
-| Battery score | 30 (safety rule broken) | **71.6** |
+| Product score | 68.2 | **83.3** |
+| Battery score | 30 (safety FAIL) | **80.3** (safety PASS) |
+| Time to take the battery out | 101 s | **74 s** |
 | Steps to reach the battery | 16 | **11** |
 
 ## What each file does
 
 | File | Use |
 |---|---|
-| `app.py` | The web page: upload, check parts, results |
-| `templates/` | Page layouts: `index.html` (upload), `job.html` (part list and result), `base.html` (style) |
+| `start.bat` | Installs the program the first time and starts it |
+| `app.py` | The web page: upload, check parts, results, validation |
+| `templates/` | Page layouts: `index.html` (upload), `job.html` (part list and result), `constraints.html`, `results.html` (saved results), `study.html` and `study_form.html` (validation), `message.html`, `base.html` (style) |
 | `rules/rules.yaml` | All weights, penalties, repair frequency, safety rules and auto-fix limits |
 | `rules/limits.yaml` | Which files are accepted |
 | `requirements.txt` | Python packages to install |
 | **`core/`: reading the file** | |
 | `loader.py`, `stepread.py` | Read the STEP file and the parts list |
+| `frame.py` | Lines the model up with the axes when it is turned in the file |
 | `units.py` | Treats a bought-in unit, such as a servo, as one part |
 | `classify.py`, `recognise.py` | Identify parts by name and by shape |
 | `memory.py` | Remembers your corrections |
@@ -145,18 +186,25 @@ The test appliance has 38 parts. In version A the battery sits under the circuit
 | `pipeline.py` | Runs all steps in order; also the command line |
 | `contacts.py`, `sweep.py`, `collide.py` | Find which parts touch or hit each other |
 | `removal.py`, `planner.py`, `tilt.py` | Work out how and in which order parts come out |
-| `clearance.py` | Checks screwdriver and hand room |
+| `clearance.py` | Checks screwdriver and hand room at screws, and finger room at clips, plugs and components |
 | `scoring.py` | Scores, reasons, safety limit and confidence |
-| `timemodel.py` | Corrects repair times once enough real timings exist |
+| `edim.py` | Adds up the removal time from standard task times |
+| `standards.py` | The view aligned with Regulation (EU) 2023/1669 |
+| `cancel.py` | Lets the web page stop a long analysis |
+| `sensitivity.py` | How much the result depends on weights and times |
+| `timemodel.py` | Calibrates or corrects the times once enough real timings exist |
 | **`core/`: better designs** | |
 | `design.py` | How often parts are repaired, which parts are locked, what must stay together |
 | `autofix.py` | Tries moves and refuses unrealistic ones |
+| `fixes.py` | The other kinds of change, the verdicts and the ranking |
+| `constraints.py` | Reads and checks `constraints.yaml` |
 | `applyfix.py` | Saves the changed design as a STEP file |
 | `compare.py`, `dashboard.py` | Compare two versions |
 | **`core/`: results and checks** | |
 | `viewer.py`, `vendor/` | The 3D view, which works offline |
 | `pdf_report.py` | The PDF report |
-| `validate.py` | Compares the scores with experts and real repair times |
+| `study.py` | Freezes predictions and keeps the filled-in forms |
+| `validate.py` | The statistics: compares predictions with experts, timings and observed parts |
 | `hardware_validate.py` | Compares predicted gaps with measured gaps |
 | **Other folders** | |
 | `assemblies/` | `output/` is the test appliance, `print/` the version for 3D printing. `generate_assembly.py` and `print_version.py` create them |
@@ -170,18 +218,19 @@ The test appliance has 38 parts. In version A the battery sits under the circuit
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Two tests need downloaded sample models that are not included here, so they are skipped.
+Twelve tests need downloaded sample models that are not included here, so they are skipped.
 
 ## Current limits
 
-- **Not validated yet.** This is a working prototype. Weights, repair times, repair frequency and safety limits are engineering estimates, not checked against real repairs or expert ratings.
-- **CAD files without screws score too high.** The tool warns you and lowers the confidence.
-- **Auto-fix checks geometry only.** It does not know temperature, strength, cost or the reason behind a design. An engineer has to approve every move. It moves parts sideways; it does not redesign them, so mounts built into the housing stop a move.
+- **Not validated yet.** The tools for a validation test are ready, but no expert, stopwatch or real repair has been used so far. This is a working prototype. Weights, repair frequency and safety limits are team assumptions. The task times are published for small products up to 4 kg and screws up to M6, but have not been checked on these products; outside that range the result shows a warning.
+- **CAD files without screws score too high.** The tool names the parts that nothing holds and lowers the confidence.
+- **Finger room is a hint only.** Its sizes are assumptions, so it costs no points. Cables in the way of a tool are reported, not scored.
+- **Auto-fix checks geometry only.** It does not know temperature, strength, cost or the reason behind a design. An engineer has to approve every change. Hatches and snap fits are drawn as simple placeholders that have to be designed properly.
 - **Part identification can be wrong,** especially without a parts list. Check the battery and the main components.
 - **Very large products are less reliable.** Some removal orders in the 1,414-part printer have more than 150 steps.
 - Only STEP assemblies with 3 to 4,000 separate parts are supported. The largest one tested has 1,414.
 - Parts are removed in straight lines. If that fails, the tool tries shifting and tilting, or lifting out a whole module. Mechanisms drawn with parts sealed inside one solid housing still cannot be analysed.
-- There is no product score when fewer than half of the components could be analysed.
+- There is no product score when fewer than half of the components could be analysed, or when a named part of the file could not be read.
 - Shape alone identifies standard parts such as screws, bearings, motors, fans and circuit boards. Plain blocks without a useful name need your input.
 - Cables must be named or marked as cables, otherwise they count as rigid parts.
 - A soldered connector counts as part of its board only when the board is drawn with its chips. Otherwise it is scored as if it could be removed by itself.
