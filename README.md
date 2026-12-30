@@ -61,7 +61,7 @@ py -3.13 -m venv .venv
 2. Choose a STEP file and, if you have one, its parts list. To try it out, use `appliance_revA.step` and `bom_revA.csv` from `assemblies/output/`.
 3. Check any unclear parts, then read the score.
 
-The [user guide](docs/HOW_TO_USE.md) explains the file formats, every button, and what to do when something goes wrong.
+For your own product, copy the layout of [bom_revA.csv](assemblies/output/bom_revA.csv) for the parts list. The names under `instance` must match the part names in the CAD file.
 
 **Compare two versions**
 
@@ -96,8 +96,6 @@ The score comes from fixed rules in [rules/rules.yaml](rules/rules.yaml), so the
 
 ## Example
 
-See [every step and calculation explained](docs/HOW_IT_WORKS.md) for this example.
-
 The test appliance has 38 parts. In version A the battery sits under the circuit board. In version B the board has been moved. Version C adds two parts that leave too little room at two fan screws, to test the tool and hand check.
 
 | | Version A | Version B |
@@ -113,10 +111,10 @@ The test appliance has 38 parts. In version A the battery sits under the circuit
 | `core/` | The analysis code |
 | `templates/` | Web page layouts |
 | `rules/` | Scoring rules and file limits |
-| `assemblies/` | The test appliance and the scripts that create it. [`print/`](assemblies/print/README.md) has a version for 3D printing |
+| `assemblies/` | The test appliance and the scripts that create it. `print/` has a version for 3D printing |
 | `validation/` | Blank forms for experts, timings and blocking parts |
 | `validation_demo/` | Made-up numbers that show the report format. Not results |
-| `docs/` | [How to use it](docs/HOW_TO_USE.md) and [how it works](docs/HOW_IT_WORKS.md) |
+| `docs/` | Screenshots |
 | `tests/` | Automated tests |
 
 ## Tests
