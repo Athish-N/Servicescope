@@ -29,7 +29,8 @@ from core.classify import features, classify_part, nearest_metric
 DEFAULT_MODEL = "claude-opus-5-6"
 CATEGORIES = ("structure", "component", "fastener", "other")
 OUT_COLUMNS = ["instance", "bom_line", "description", "category", "material", "fastener_type",
-               "fastener_size", "drive", "confidence", "reason", "source", "ai_label", "review"]
+               "fastener_size", "drive", "confidence", "reason", "source", "ai_label", "review",
+               "repair", "position", "keep_near"]
 
 SYSTEM_PROMPT = """You are an expert in mechanical design for assembly and serviceability.
 You receive MEASUREMENTS of the parts of an unlabeled CAD assembly of one small product.

@@ -2,7 +2,7 @@
 # Every criterion gives a 0-100 score (100 = easiest to service).
 # Final part score = sum(weight x criterion score), then the safety gate is applied.
 
-version: "0.3"
+version: "0.4"
 description: "Baseline rule set for a small appliance (controlled test assembly)"
 
 criteria_weights:          # must add up to 1.0
@@ -104,7 +104,22 @@ subsystems:                         # words in a part name -> subsystem for the 
   io: [USB, PORT, SWITCH, BUTTON, DISPLAY, CONNECTOR, SPEAKER]
   wiring: [HARNESS, CABLE, WIRE]
 
-component_weights: {}               # optional per-component weight in the product score (default 1)
+component_weights: {}               # optional exact weight for one component; replaces repair_frequency for it
+
+repair_frequency:                    # parts that are repaired often count more in the product score
+  weights: {often: 3, sometimes: 2, rarely: 1}      # assumptions, not measured
+  often: [BATTERY, CELL, FILTER, BRUSH, LAMP, BULB, FUSE]             # these wear out or run down
+  sometimes: [FAN, BLOWER, PUMP, MOTOR, BELT, SWITCH, BUTTON]         # these have moving pieces
+  min_records: 10                    # with this many service records the records decide instead
+
+design:                              # what auto-fix has to respect, see core/design.py
+  locked: [USB, PORT, SWITCH, BUTTON, DISPLAY, SCREEN, SPEAKER, CONNECTOR, SOCKET]    # reached from outside
+  coolers: [FAN, BLOWER, HEATSINK]
+  airflow: [FAN, BLOWER]             # the space in front of and behind these stays free
+  heat_sources: [BATTERY, CELL, PCB, BOARD, MOTOR, PSU, TRANSFORMER, COMPRESSOR, HEATER]
+  heat_sensitive: [BATTERY, CELL, SENSOR, CAMERA]
+  cooling_distance_mm: 30            # a fan this close to a part it faces is taken to cool it
+  heat_distance_mm: 20               # warn when a sensitive part ends up closer than this
 
 bands:                              # label by score
   - {min: 75, label: "Good"}

@@ -28,6 +28,7 @@ from core import ai_classify, memory
 from core.clearance import evaluate_clearance, part_data, print_report as print_clearance
 from core.classify import facts_of, features, nearest_metric, settle_on_boards
 from core.contacts import build_contact_graph, contact_pairs, graph_to_dict
+from core.design import LEVELS
 from core.loader import clean_row, load_assembly
 from core.preflight import preflight, print_result
 from core.recognise import recognise
@@ -212,6 +213,18 @@ def apply_edits(prep, edits, out_dir, learned=None):
     ai_classify.write_rows(prep.rows, Path(out_dir) / prep.bom_file)
 
 
+def apply_settings(prep, settings, out_dir):
+    """settings: {part: {repair, position, keep_near}} chosen by the user ("" = the tool decides)."""
+    names = {p.name for p in prep.parts}
+    for r in prep.rows:
+        new = settings.get(r["instance"])
+        if new:
+            r["repair"] = new.get("repair") if new.get("repair") in LEVELS else ""
+            r["position"] = new.get("position") if new.get("position") in ("locked", "free") else ""
+            r["keep_near"] = "; ".join(n for n in new.get("keep_near") or [] if n in names and n != r["instance"])
+    ai_classify.write_rows(prep.rows, Path(out_dir) / prep.bom_file)
+
+
 def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limits_path=LIMITS,
             progress=None, tol=0.1):
     """Returns a summary dict (also written to <out_dir>/summary.json)."""
@@ -341,7 +354,7 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
         confidence=rep["confidence"],
         components=[{"name": n, "status": p["status"], "reason": p["reason"], "score": p["final_score"],
                      "band": p["band"], "steps": p["metrics"].get("n_steps"),
-                     "minutes": p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"],
+                     "minutes": p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"), "gate": p["gate_triggered"], "repair": p["repair"],
                      "justification": p["justification"], "recommendations": p["recommendations"][:3],
                      "sequence": [{"part": s["part"], "direction": s["direction"],
                                    **{k: s[k] for k in ("unplug", "snap", "tilt") if s.get(k)},

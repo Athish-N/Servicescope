@@ -77,13 +77,15 @@ def build_pdf(summary, path):
             t(f"{product['scored']} of {product['components']} components scored. Confidence in the input data: {conf['level']}.")]
     out += [Paragraph("• " + escape(r), small) for r in conf["reasons"]]
 
+    if product.get("calculation"):
+        out.append(t(f"Parts that are repaired often count more: {product['calculation']}", small))
     out += [t("Components, hardest first", h2)]
-    rows = [[t(x, P("th", fontName=bold)) for x in ("Component", "Score", "Rating", "Steps", "Minutes", "Safety")]]
+    rows = [[t(x, P("th", fontName=bold)) for x in ("Component", "Score", "Rating", "Steps", "Minutes", "Repaired", "Safety")]]
     for c in scored:
-        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t(c["minutes"]),
+        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t(c["minutes"]), t(c.get("repair", {}).get("level", "-")),
                      tint("rule broken", "Critical") if c["gate"] else t("ok")])
     if scored:
-        out.append(table(rows, (70, 18, 24, 18, 22, 28)))
+        out.append(table(rows, (56, 16, 22, 16, 20, 24, 26)))
     missing = [c for c in comps if c["score"] is None]
     if missing:
         out += [t("Not scored", h2)] + [Paragraph(f"<b>{escape(c['name'])}</b>: {escape(str(c['reason']))}", body) for c in missing[:DETAILED]]

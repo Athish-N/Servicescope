@@ -58,9 +58,9 @@ def test_two_versions_are_compared(client):
     a = upload(client, out + "appliance_revA.step", out + "bom_revA.csv")
     assert wait(client, a)["partner"] is None
     b = upload(client, out + "appliance_revB.step", out + "bom_revB.csv", against=a)
-    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(67.8)}
+    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(61.9)}
     page = client.get(f"/compare/{a}/{b}")
-    assert page.status_code == 200 and "67.8" in page.text and "74.7" in page.text
+    assert page.status_code == 200 and "61.9" in page.text and "74.4" in page.text
     assert client.get(f"/compare/{a}/0000000000").status_code == 404
 
 
@@ -80,11 +80,32 @@ def test_auto_fix_improves_revision_a(client):
     wait(client, job)
     r = client.get(f"/fix/{job}")
     assert r.status_code == 302, r.text
-    assert client.get(r.location).status_code == 200
+    page = client.get(r.location)
+    assert page.status_code == 200 and "Reachable with these moves" in page.text
     fixes = json.loads((web.RUNS / job / "autofix.json").read_text(encoding="utf-8"))
     after = json.loads((web.RUNS / job / "fix/after/summary.json").read_text(encoding="utf-8"))
-    assert fixes[0]["gain"] > 0
-    assert after["product"]["final_score"] == pytest.approx(fixes[0]["product_score"], abs=0.2)
+    assert fixes["reachable"] > fixes["score"] == pytest.approx(61.9)
+    assert after["product"]["final_score"] == pytest.approx(fixes["reachable"], abs=0.2)
+
+
+def test_auto_fix_page_explains_when_nothing_can_move(client):
+    job = upload(client, "assemblies/output/appliance_revB.step", "assemblies/output/bom_revB.csv")
+    wait(client, job)
+    page = client.get(client.get(f"/fix/{job}").location)
+    assert page.status_code == 200 and "No safe move" in page.text and "would no longer hold BATTERY" in page.text
+
+
+def test_repair_and_position_are_set_on_the_page(client):
+    job = upload(client, "assemblies/output/appliance_revA.step", "assemblies/output/bom_revA.csv")
+    wait(client, job)
+    shown = {c["name"]: c for c in client.get(f"/parts/{job}").get_json()["settings"]}
+    assert shown["BATTERY"]["assumed"] == "often" and shown["USB_PORT"]["locked"] and not shown["PCB"]["locked"]
+    client.post(f"/confirm/{job}", json={"types": {}, "settings": {"BATTERY": {"repair": "rarely", "position": "locked", "keep_near": ["FAN", "NOPE"]},
+                                                                  "FAN": {"repair": "rarely"}, "SWITCH": {"repair": "rarely"}, "PCB": 5}})
+    s = wait(client, job)["summary"]
+    assert s["product"]["final_score"] == pytest.approx(67.8)          # all equal: the plain average
+    shown = {c["name"]: c for c in client.get(f"/parts/{job}").get_json()["settings"]}
+    assert (shown["BATTERY"]["position"], shown["BATTERY"]["keep_near"], shown["BATTERY"]["assumed"]) == ("locked", ["FAN"], "often")
 
 
 def test_bad_input(client):

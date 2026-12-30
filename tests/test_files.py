@@ -48,8 +48,8 @@ def test_bad_tool_access_is_found_and_costs_points(analysed):
 def test_fan_unit_scores_the_same_with_and_without_its_bom(analysed):
     with_bom = analysed("Dump/fan_unit.step", "Dump/fan_unit_bom.csv")[0]
     without = analysed("Dump/fan_unit.step")[0]
-    assert with_bom["product"]["final_score"] == pytest.approx(76.3)
-    assert without["product"]["final_score"] == pytest.approx(76.3, abs=0.3)      # the gasket counts as glued
+    assert with_bom["product"]["final_score"] == pytest.approx(79.8)
+    assert without["product"]["final_score"] == pytest.approx(79.8, abs=0.3)      # the gasket counts as glued
 
 
 @needs_samples

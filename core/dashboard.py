@@ -56,6 +56,12 @@ def _show(x):
     return "n/a" if x is None else x
 
 
+def _counts(a, b, n):
+    """How much the component weighs in each product score."""
+    x, y = (f'{(r["parts"][n].get("repair") or {}).get("weight", 1):g}x' for r in (a, b))
+    return x if x == y else f"{x} &rarr; {y}"
+
+
 def _delta_bar(d, scale=40.0):
     if d is None:
         return '<span class="mute">not comparable</span>'
@@ -67,7 +73,39 @@ def _delta_bar(d, scale=40.0):
             f'<span class="{_cls(d)}" style="min-width:44px;text-align:right">{_sign(d)}</span></div>')
 
 
-def build_dashboard(a, b, viewer_a=None, viewer_b=None):
+def page(title, body):
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+            f'content="width=device-width,initial-scale=1"><title>{escape(title)}</title>'
+            f'<style>{CSS}</style></head><body>{body}</body></html>')
+
+
+def fix_card(fixes, step_file=None):
+    """What auto-fix found (core/autofix.py): the moves, what to check, and why other parts stay."""
+    from core.autofix import describe
+    li = lambda xs: "<ul>" + "".join(f"<li>{x}</li>" for x in xs) + "</ul>"
+    out = ['<h2>Suggested moves</h2><div class="card">']
+    if fixes["moves"]:
+        out.append(f'<p><b>Score now: {fixes["score"]}. Reachable with these moves: {fixes["reachable"]}.</b></p>')
+        for m in fixes["moves"]:
+            better = [f'{escape(n)} score {c["score"][0]} &rarr; {c["score"][1]}' for n, c in m["changes"].items()]
+            out.append(f'<p>{escape(describe(m))}</p>' + li(better + [f"Check: {escape(c)}" for c in m["checks"]]))
+        if step_file:
+            out.append(f'<p><a class="btn" href="{escape(step_file)}" download>Download the changed STEP file</a></p>')
+    else:
+        out.append(f'<p><b>Score now: {_show(fixes["score"])}. No safe move improves it.</b></p>'
+                   '<p>Where a part has to stay, make the parts above it quicker to remove, for example with fewer screws.</p>')
+    if fixes["refused"]:
+        out.append('<details><summary>Why other parts stay where they are</summary>' + li(
+            f'<b>{escape(r["part"])}</b>: {escape(r["why"])}' for r in fixes["refused"]) + '</details>')
+    if fixes["together"]:
+        out.append('<details><summary>Kept together</summary>' + li(
+            f'{escape(a)} and {escape(b)}: {escape(why)}' for a, b, why in fixes["together"]) + '</details>')
+    out.append('<p class="mute">Checked: room, support, screws and distance to fans. Not checked: temperature, strength and cost. '
+               'An engineer has to approve every move.</p></div>')
+    return "".join(out)
+
+
+def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
     c = compare(a, b)
     ma, mb = a["meta"], b["meta"]
     out = []
@@ -83,7 +121,7 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None):
         btns += f'<a class="btn" href="{escape(viewer_a)}">Open 3D viewer: revision A</a>'
     if viewer_b:
         btns += f'<a class="btn" href="{escape(viewer_b)}">Open 3D viewer: revision B</a>'
-    out.append(btns)
+    out.append(btns + intro)
 
     # product cards
     gate_a, gate_b = a["product"]["gate_triggered_on"], b["product"]["gate_triggered_on"]
@@ -107,7 +145,7 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None):
     # components
     out.append('<h2>Components</h2><div class="card"><table><tr><th>component</th><th class="n">A</th>'
                '<th class="n">B</th><th style="width:22%">change</th><th class="n">steps</th>'
-               '<th class="n">minutes</th><th>safety gate</th></tr>')
+               '<th class="n">minutes</th><th class="n">counts</th><th>safety gate</th></tr>')
     for n, d in c["parts"].items():
         gate = ("&mdash;" if not any(d["gate"]) else
                 f'{"A" if d["gate"][0] else ""}{" and " if all(d["gate"]) else ""}{"B" if d["gate"][1] else ""}')
@@ -117,7 +155,7 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None):
             gate = '<span class="bad">triggered in B</span>'
         out.append(f'<tr><td>{escape(n)}</td><td class="n">{_show(d["a"])}</td><td class="n">{_show(d["b"])}</td>'
                    f'<td>{_delta_bar(d["delta"])}</td><td class="n">{_show(d["steps"][0])} &rarr; {_show(d["steps"][1])}</td>'
-                   f'<td class="n">{_show(d["minutes"][0])} &rarr; {_show(d["minutes"][1])}</td><td>{gate}</td></tr>')
+                   f'<td class="n">{_show(d["minutes"][0])} &rarr; {_show(d["minutes"][1])}</td><td class="n">{_counts(a, b, n)}</td><td>{gate}</td></tr>')
     out.append('</table>')
     for key, label in (("only_in_a", "A"), ("only_in_b", "B")):
         if c[key]:
@@ -180,9 +218,7 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None):
     out.append('<p class="mute">Scores come from rule-based criteria with a deterministic safety gate. '
                'They support engineering judgement and do not replace a formal design review.</p></div>')
 
-    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
-            'content="width=device-width,initial-scale=1"><title>ServiceScope revision comparison</title>'
-            f'<style>{CSS}</style></head><body>{"".join(out)}</body></html>')
+    return page("ServiceScope revision comparison", "".join(out))
 
 
 if __name__ == "__main__":

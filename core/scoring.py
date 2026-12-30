@@ -25,6 +25,8 @@ from pathlib import Path
 
 import yaml
 
+from core.design import LEVELS, locked_by_row, repair_rates
+
 CRITERIA = ["access", "step_count", "fastener_complexity", "replaceability",
             "repair_time", "ergonomics", "modularity", "safety"]
 
@@ -41,6 +43,10 @@ def check_rules(rules):
         raise ValueError(f"rules.yaml: the criteria weights add up to {sum(W.values()):g}. They must add up to 1")
     if not all(number(x) for x in (rules.get("component_weights") or {}).values()):
         raise ValueError("rules.yaml: every component weight must be a number of 0 or more")
+    if "repair_frequency" in rules:
+        F = (rules["repair_frequency"] or {}).get("weights") or {}
+        if set(F) != set(LEVELS) or not all(number(x) and x > 0 for x in F.values()):
+            raise ValueError(f"rules.yaml: repair_frequency needs a weight above 0 for {', '.join(LEVELS)}")
     for group, key in (("step_count", "full_scale_steps"), ("repair_time", "target_max_min")):
         if not number(rules[group][key]) or rules[group][key] == 0:
             raise ValueError(f"rules.yaml: {group}.{key} must be more than 0")
@@ -339,6 +345,11 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
     if plan["ok"]:
         if extra["obstructing_parts"]:
             comps = [n for n in extra["obstructing_parts"] if cat(n) == "component" and n not in units]
+            stay = [n for n in comps if locked_by_row(n, info[n]["bom"], rules)]
+            comps = [n for n in comps if n not in stay]
+            if stay:
+                recs.append(f"{_few(stay)} must stay in place: make it quicker to take off, for example with fewer "
+                            f"screws or a plug.")
             if comps:
                 recs.append(f"Relocate {_few(comps)} so {name} can be reached without "
                             f"disturbing it.")
@@ -408,7 +419,15 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
 
     # roll-ups use only the parts that could be analysed
     ok = {n: p for n, p in parts.items() if p["status"] == "scored"}
-    mean = lambda xs: sum(xs) / len(xs)
+    # what is repaired often counts more, in the product score and in the subsystems
+    rates = repair_rates({n: info[n]["bom"] for n in parts}, rules, service)
+    for n, p in parts.items():
+        p["repair"] = rates[n]
+    cw = {n: r["weight"] for n, r in rates.items()}
+
+    def mean(names, value):
+        tot = sum(cw[n] for n in names)
+        return sum(cw[n] * value(ok[n]) for n in names) / tot if tot else sum(value(ok[n]) for n in names) / len(names)
     subsystems = {}
     for name in parts:
         subsystems.setdefault(subsystem_of(name, rules), []).append(name)
@@ -417,18 +436,16 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
         good = [n for n in names if n in ok]
         sub_report[s] = {
             "components": names, "not_analysed": [n for n in names if n not in ok],
-            "final_score": round(mean([ok[n]["final_score"] for n in good]), 1) if good else None,
+            "final_score": round(mean(good, lambda p: p["final_score"]), 1) if good else None,
             "criteria": {c: {
-                "score": round(mean([ok[n]["criteria"][c]["score"] for n in good]), 1),
-                "contribution": round(mean([ok[n]["criteria"][c]["contribution"] for n in good]), 2)}
+                "score": round(mean(good, lambda p: p["criteria"][c]["score"]), 1),
+                "contribution": round(mean(good, lambda p: p["criteria"][c]["contribution"]), 2)}
                 for c in CRITERIA} if good else {},
         }
 
-    cw = rules.get("component_weights") or {}
     product, band = None, "Not analysed"
-    if ok and sum(cw.get(n, 1.0) for n in ok) > 0:
-        tot = sum(cw.get(n, 1.0) for n in ok)
-        product = round(sum(cw.get(n, 1.0) * p["final_score"] for n, p in ok.items()) / tot, 1)
+    if ok and sum(cw[n] for n in ok) > 0:
+        product = round(mean(list(ok), lambda p: p["final_score"]), 1)
         band = next(b["label"] for b in rules["bands"] if product >= b["min"])
         # the parts that are easy to analyse are also the easy ones to reach: an average of a few would flatter
         if len(ok) < rules["confidence"].get("min_coverage", 0.0) * len(parts):
@@ -437,12 +454,21 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
         "meta": {**(meta or {}), "rule_version": rules["version"],
                  "generated": datetime.now(timezone.utc).isoformat(timespec="seconds")},
         "product": {"final_score": product, "band": band,
+                    "calculation": _calculation(ok, cw, product),
                     "scored": len(ok), "components": len(parts),
                     "not_analysed": [n for n in parts if n not in ok],
                     "gate_triggered_on": [n for n, p in ok.items() if p["gate_triggered"]]},
         "subsystems": sub_report,
         "parts": parts,
     }
+
+
+def _calculation(ok, cw, product):
+    """The product score written out, or None when it is too long to read."""
+    if product is None or len(ok) > 12:
+        return None
+    times = lambda n: f"{cw[n]:g} x {ok[n]['final_score']:g}" if cw[n] != 1 else f"{ok[n]['final_score']:g}"
+    return f"({' + '.join(times(n) for n in ok)}) / {sum(cw[n] for n in ok):g} = {product}"
 
 
 def rate_confidence(rep, rules, preflight_warnings, unsure, n_parts, notes, no_fasteners=False):
@@ -478,6 +504,8 @@ def print_report(rep):
     p = rep["product"]
     print(f"\nPRODUCT SERVICEABILITY SCORE: {_score(p['final_score'])} / 100  ({p['band']}), "
           f"from {p['scored']} of {p['components']} components")
+    if p.get("calculation"):
+        print(f"  {p['calculation']}")
     if p["gate_triggered_on"]:
         print(f"  Safety gate triggered on: {', '.join(p['gate_triggered_on'])}")
     if rep.get("confidence"):
@@ -497,6 +525,7 @@ def print_report(rep):
         print(f"\n{n}: {d['final_score']} / 100 ({d['band']}), {m['n_steps']} steps, "
               f"about {m['estimated_repair_min']} min")
         print(f"  {d['justification']['summary']}")
+        print(f"  Repaired {d['repair']['level']} ({d['repair']['why']}): counts {d['repair']['weight']:g} x in the product score")
         for c in CRITERIA:
             k = d["criteria"][c]
             print(f"  {c.replace('_', ' '):<20}{k['contribution']:>5.1f} of {k['weight'] * 100:<3.0f} {k['why']}"

@@ -23,6 +23,7 @@ from werkzeug.utils import secure_filename
 
 from core import memory, pipeline
 from core.dashboard import build_dashboard
+from core.design import locked_by_row, repair_rates
 from core.pdf_report import build_pdf
 
 ROOT = Path(__file__).resolve().parent
@@ -210,7 +211,14 @@ def parts(job_id):
                                           "reason": r["reason"], "size": size_of[m],
                                           "label": r.get("ai_label", "")})
             line["parts"].append(m)
-    return jsonify(lines=sorted(lines.values(), key=lambda x: -max(x["size"])), ai_error=prep.ai_error,
+    comps = [r for r in prep.rows if r["category"] == "component"]
+    rules = yaml.safe_load(pipeline.RULES.read_text(encoding="utf-8"))
+    rates = repair_rates({r["instance"]: {**r, "repair": ""} for r in comps}, rules)
+    settings = [{"name": r["instance"], "repair": r.get("repair") or "", "position": r.get("position") or "",
+                 "keep_near": [n for n in re.split(r"\s*;\s*", r.get("keep_near") or "") if n],
+                 "assumed": rates[r["instance"]]["level"],
+                 "locked": bool(locked_by_row(r["instance"], {**r, "position": ""}, rules))} for r in comps]
+    return jsonify(settings=settings, lines=sorted(lines.values(), key=lambda x: -max(x["size"])), ai_error=prep.ai_error,
                    fixed=prep.housing, names=sorted(size_of, key=lambda n: -max(size_of[n])))
 
 
@@ -236,6 +244,8 @@ def confirm(job_id):
             if now.get("material") == "Li-ion" and t != "battery":
                 edits[name]["material"] = "not lithium"
     pipeline.apply_edits(job["prep"], edits, _folder(job_id), LEARNED)
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    pipeline.apply_settings(job["prep"], {n: v for n, v in settings.items() if isinstance(v, dict)}, _folder(job_id))
     fixed = data.get("fixed")
     _score(job_id, fixed if fixed in {p.name for p in job["prep"].parts} else None)
     return jsonify(ok=True)
@@ -270,7 +280,7 @@ def compare(job_a, job_b):
 
 @app.get("/fix/<job_id>")
 def fix(job_id):
-    """Try moving the blocking parts, apply the best move and compare before and after."""
+    """Try moving the parts that are in the way, make the moves that help and compare before and after."""
     folder = _folder(job_id)
     if not (folder / "summary.json").is_file():
         abort(404)

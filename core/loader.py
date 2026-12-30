@@ -103,6 +103,8 @@ FASTENER_WORDS = [(r"glue|adhesive|tape", "adhesive"), (r"solder", "soldered"), 
                   (r"snap", "snap"), (r"clip|latch", "clip"), (r"cable|wire", "cable")]
 DRIVES = [(r"security|tamper", "security"), (r"torx|^t ?\d+$|star", "Torx"), (r"phillips|philips|cross|^ph ?\d$", "Phillips"),
           (r"hex|allen|socket", "Hex"), (r"slot|flat", "slotted"), (r"^(none|no|-|n/?a)$", "none")]
+REPAIR_WORDS = [(r"often|high|frequent", "often"), (r"sometimes|medium", "sometimes"), (r"rare|low|never", "rarely")]
+POSITION_WORDS = [(r"lock|fixed|cannot|can't", "locked"), (r"free|can move|movable", "free")]
 LITHIUM = re.compile(r"\bli[\s\-]?(ion|po|poly|polymer|fepo4|mn|co)\b|\blithium|\blifepo4\b|\blipo\b|^nmc$", re.I)
 
 
@@ -149,6 +151,9 @@ def clean_row(row):
         r["fastener_size"] = f"M{float(size[1].replace(',', '.')):g}"
     if r.get("drive"):
         r["drive"] = next((d for pat, d in DRIVES if re.search(pat, r["drive"], re.I)), r["drive"])
+    for k, words in (("repair", REPAIR_WORDS), ("position", POSITION_WORDS)):
+        if k in r:                                     # optional columns, see core/design.py
+            r[k] = next((w for pat, w in words if re.search(pat, r[k], re.I)), "")
     if r["category"] not in CATEGORIES:
         r["category"] = "unknown"
     name = r.get("instance", "")

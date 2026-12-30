@@ -34,6 +34,8 @@ async function showParts() {
       <td><select data-line="${d.lines.indexOf(l)}" aria-label="Type of ${name(l)}">${options(l.type)}</select></td>
       ${ask ? `<td><input type="checkbox" data-ok="${d.lines.indexOf(l)}" aria-label="${name(l)} is correct"></td>` : ''}
       <td class="mute">${esc(l.reason)}</td></tr>`).join('') + '</table></div>';
+  const pick = (i, key, now, opts, title) => `<select data-set="${i}" data-key="${key}" aria-label="${esc(title)}">${Object.entries(opts).map(([k, v]) =>
+    `<option value="${esc(k)}"${k === now ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
   const unsure = d.lines.filter(l => l.unsure), sure = d.lines.filter(l => !l.unsure);
   const nUnsure = unsure.reduce((n, l) => n + l.parts.length, 0);
   view.innerHTML = `
@@ -43,6 +45,12 @@ async function showParts() {
                                 : 'Only components get a score.'}</p>
       ${unsure.length ? rows(unsure, true) : ''}
       <details${unsure.length ? '' : ' open'}><summary><b>Identified parts (${sure.reduce((n, l) => n + l.parts.length, 0)})</b></summary>${rows(sure)}</details>
+      ${d.settings.length ? `<details><summary><b>Repair and position (optional)</b></summary><div class="scroll"><table>
+        <tr><th>Component</th><th style="min-width:170px">Repaired</th><th style="min-width:170px">Position</th><th style="min-width:170px">Keep next to</th></tr>
+        ${d.settings.map((c, i) => `<tr><td>${esc(c.name)}</td>
+          <td>${pick(i, 'repair', c.repair, {'': 'Automatic (' + c.assumed + ')', often: 'Often', sometimes: 'Sometimes', rarely: 'Rarely'}, c.name + ' is repaired')}</td>
+          <td>${pick(i, 'position', c.position, {'': 'Automatic' + (c.locked ? ' (locked)' : ''), locked: 'Locked', free: 'Can move'}, 'Position of ' + c.name)}</td>
+          <td>${pick(i, 'keep_near', c.keep_near[0] || '', Object.fromEntries([['', 'Automatic'], ...d.settings.filter(o => o !== c).map(o => [o.name, o.name])]), c.name + ' stays next to')}</td></tr>`).join('')}</table></div></details>` : ''}
       <label for="fixed">Base that stays in place</label>
       <select id="fixed">${d.names.map(n => `<option${n === d.fixed ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
       <div class="actions"><button id="go">Calculate score</button></div>
@@ -54,8 +62,13 @@ async function showParts() {
       const ok = view.querySelector(`[data-ok="${s.dataset.line}"]`);
       if (s.value !== l.type || (ok && ok.checked)) l.parts.forEach(p => types[p] = s.value);
     });
+    const settings = {};
+    view.querySelectorAll('select[data-set]').forEach(s => {
+      const c = d.settings[+s.dataset.set], key = s.dataset.key;
+      (settings[c.name] ??= {...c})[key] = key !== 'keep_near' ? s.value : s.value === (c.keep_near[0] || '') ? c.keep_near : [s.value];
+    });
     const r = await fetch('/confirm/' + ID, {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({types, fixed: document.getElementById('fixed').value})});
+      body: JSON.stringify({types, settings, fixed: document.getElementById('fixed').value})});
     if (r.ok) { view.innerHTML = ''; poll(); }
     else document.getElementById('err').textContent = (await r.json()).error;
   };
@@ -69,7 +82,7 @@ function component(c) {
   const lost = c.justification.losses;
   return `<details><summary><b>${esc(c.name)}</b>
       ${c.gate ? '<span class="bad">Safety rule broken</span>' : ''}
-      <span class="mute">${plural(c.steps, 'step')}, ${c.minutes} min</span>
+      <span class="mute">${c.repair ? `repaired ${esc(c.repair.level)}, ` : ''}${plural(c.steps, 'step')}, ${c.minutes} min</span>
       <span class="${tone(c.score)}"><strong>${c.score}</strong> ${esc(c.band)}</span></summary>
     <div class="inner"><p>${esc(c.justification.summary)}</p>
       ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
@@ -93,7 +106,7 @@ function showResult(j) {
     view.innerHTML = `<div class="card">
         <div class="mute">Serviceability</div>
         ${p.final_score === null ? `<div class="big">No score</div><div>Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.</div>`
-          : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}.</div>`}
+          : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}. Parts repaired often count more.</div>${p.calculation ? `<div class="mute">${esc(p.calculation)}</div>` : ''}`}
         ${p.gate_triggered_on.length ? `<p class="bad">Safety rule broken: ${esc(p.gate_triggered_on.join(', '))}</p>` : ''}
         <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
           ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<a class="btn plain" target="_blank" href="/fix/${ID}">Try auto-fix (about 1 min)</a>` : ''}<a class="btn plain" href="/report/${ID}">PDF report</a><a class="btn plain" href="${base + encodeURIComponent(f.report)}">Text report</a>

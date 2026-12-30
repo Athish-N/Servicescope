@@ -111,7 +111,7 @@ def _rows(path):
     """Read a csv written by Excel: any delimiter, any common encoding, lower-case headers."""
     if not Path(path).is_file():
         raise SystemExit(f"File not found: {path}\n"
-                         "Copy the matching *_template.csv to this name and fill it in first "
+                         "Make blank forms with: python -m core.validate templates, and fill them in first "
                          "(see validation\\README.txt).")
     raw = Path(path).read_bytes()
     text = ""

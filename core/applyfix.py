@@ -1,5 +1,6 @@
 """
-Apply the best auto-fix: save the changed design as a STEP file and compare before and after.
+Make the moves auto-fix found: save the changed design as a STEP file and compare before and after.
+Without a safe move, the page explains what stops each one.
 
   python -m core.applyfix assemblies/output/appliance_revA.step --bom assemblies/output/bom_revA.csv
 """
@@ -9,15 +10,14 @@ from pathlib import Path
 
 import cadquery as cq
 
-from core.contacts import build_contact_graph
-from core.dashboard import build_dashboard
+from core.dashboard import build_dashboard, fix_card, page
+from core.autofix import describe
 from core.pipeline import run_pipeline
-from core.removal import find_attached, find_locking
 from core.units import load_for_bom
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Apply the top auto-fix")
+    ap = argparse.ArgumentParser(description="Apply the moves found by auto-fix")
     ap.add_argument("step")
     ap.add_argument("--bom", required=True)
     ap.add_argument("--fixed", default=None, help="part that stays in place (default: the largest)")
@@ -27,23 +27,25 @@ def main():
     args = ap.parse_args()
 
     fixes = json.loads(Path(args.fixes).read_text(encoding="utf-8"))
-    if not fixes:
-        raise SystemExit("No fix to apply.")
-    fix = fixes[0]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if not fixes["moves"]:
+        (out / "dashboard.html").write_text(page("ServiceScope auto-fix", '<div class="wrap"><h1>ServiceScope - auto-fix</h1>'
+                                                 + fix_card(fixes) + "</div>"), encoding="utf-8")
+        print("No safe move improves the score.")
+        return
 
     parts = load_for_bom(args.step, args.bom, shapes=True)
-    G = build_contact_graph(parts, tol=0.1)
-    moving = {fix["move"], *find_locking(parts, G).get(fix["move"], [])}
-    moving |= {a for a, h in find_attached(parts, G).items() if h == fix["move"]}
-    offset = [fix["mm"] if axis == fix["axis"] else 0 for axis in "XYZ"]
+    offset = {p.name: [0.0, 0.0, 0.0] for p in parts}
+    for move in fixes["moves"]:
+        for name in (move["move"], *move["with"]):
+            offset[name]["XYZ".index(move["axis"])] += move["mm"]
 
     assy = cq.Assembly(name="fixed_design")
     for p in parts:
-        shape = p.shape.moved(cq.Location(cq.Vector(*offset))) if p.name in moving else p.shape
+        shape = p.shape.moved(cq.Location(cq.Vector(*offset[p.name]))) if any(offset[p.name]) else p.shape
         assy.add(cq.Workplane().newObject([shape]), name=p.name)
 
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
     new_step = out / "fixed_design.step"
     assy.save(str(new_step), "STEP")
 
@@ -52,10 +54,11 @@ def main():
     scores = [json.loads((out / tag / s["files"]["score"]).read_text(encoding="utf-8"))
               for tag, s in (("before", before), ("after", after))]
     html = build_dashboard(*scores, f"before/{before['files']['viewer']}",
-                           f"after/{after['files']['viewer']}")
+                           f"after/{after['files']['viewer']}", fix_card(fixes, new_step.name))
     (out / "dashboard.html").write_text(html, encoding="utf-8")
 
-    print(f"Applied: move {fix['move']} {fix['mm']:+} mm along {fix['axis']}")
+    for move in fixes["moves"]:
+        print("Applied:", describe(move))
     print(f"Product score: {before['product']['final_score']} -> {after['product']['final_score']}")
     print(f"New CAD file: {new_step}")
     print(f"Dashboard: {out / 'dashboard.html'}")
