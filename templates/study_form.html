@@ -65,12 +65,16 @@ const draw = {
   },
   time() {
     let marks = [], start = null, date = '', film = '';
-    $('body').innerHTML = pick() + `<label for="film">Video (stays on this computer)</label><input type="file" id="film" accept="video/*">
+    $('body').innerHTML = pick() + `<label for="skill">Have you taken this component out before?</label><select id="skill"><option></option><option value="first">No, first time</option><option value="practised">Yes, practised</option></select>
+      <label for="film">Video (stays on this computer)</label><input type="file" id="film" accept="video/*">
       <video id="v" controls muted playsinline preload="auto" style="width:100%;max-height:420px;margin-top:10px;display:none"></video>
       <div class="actions"><button class="plain" data-by="-1">-1 s</button><button class="plain" data-by="-0.04">-1 frame</button><button class="plain" data-by="0.04">+1 frame</button><button class="plain" data-by="1">+1 s</button><b id="now" style="align-self:center"></b></div>
       <label for="step">Part being removed</label><input type="text" id="step" list="names" maxlength="80"><datalist id="names"></datalist>
       <div class="actions"><button id="go">Start of removal</button><button id="end" disabled>End of this step</button><button class="plain" id="undo" disabled>Undo</button></div>
       <div class="scroll"><table id="marks"></table></div>
+      <label for="errors">Wrong moves (dropped or wrong screw, wrong part)</label><input type="number" id="errors" min="0" step="1" style="width:90px">
+      <label for="damage">Damage, if any</label><input type="text" id="damage" maxlength="200">
+      <label for="link">Link to the video, if it is stored somewhere</label><input type="text" id="link" maxlength="300">
       <div class="actions"><button id="save" disabled>Save trial</button><button class="plain" id="csv" disabled>Export CSV</button></div>`;
     const v = $('v'), t = () => Math.round(v.currentTime * 100) / 100;
     const list = () => $('names').innerHTML = [$('comp').value, ...V[$('rev').value].parts].map(p => `<option value="${esc(p)}">`).join('');
@@ -80,7 +84,7 @@ const draw = {
         <tr><td><b>${marks.length ? 'Total' : 'Started at ' + start.toFixed(2) + ' s'}</b></td><td></td><td></td><td class="n"><b>${all.toFixed(2)}</b></td></tr>`;
       $('go').disabled = start !== null; $('end').disabled = start === null; $('undo').disabled = start === null; $('save').disabled = $('csv').disabled = !marks.length;
     };
-    const clear = () => { marks = []; start = null; $('step').value = ''; show(); };
+    const clear = () => { marks = []; start = null; $('step').value = $('errors').value = $('damage').value = $('link').value = ''; show(); };
     $('film').onchange = e => {
       const f = e.target.files[0]; if (!f) return;
       if (v.src) URL.revokeObjectURL(v.src);
@@ -97,7 +101,8 @@ const draw = {
     };
     $('undo').onclick = () => { if (marks.length) marks.pop(); else start = null; show(); };
     $('comp').onchange = list; list(); show();
-    $('save').onclick = () => save('trials', [{...base(), tester: $('who').value, component: $('comp').value, minutes: (marks.at(-1).end_s - start) / 60, notes: film, video_date: date, steps: marks}], clear);
+    $('save').onclick = () => { if (!$('skill').value) { $('err').textContent = 'Say whether this was the first time.'; return; } save('trials', [{...base(), tester: $('who').value, component: $('comp').value, minutes: (marks.at(-1).end_s - start) / 60, notes: film, video_date: date, steps: marks,
+      experience: $('skill').value, errors: $('errors').value, damage: $('damage').value, video: $('link').value || film}], clear); };
     $('csv').onclick = () => {
       const q = s => { s = String(s); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
       const rows = marks.map(m => [$('rev').value, $('comp').value, $('who').value, m.step, m.start_s, m.end_s, (m.end_s - m.start_s).toFixed(2)]);

@@ -18,7 +18,10 @@ RULES = yaml.safe_load((ROOT / "rules/rules.yaml").read_text(encoding="utf-8"))
 OUT = ROOT / "assemblies/output"
 FULL = {"parts": {"PCB": {"position": "movable", "mounts": ["STANDOFF_1", "STANDOFF_2", "STANDOFF_3", "STANDOFF_4"]},
                   "COVER": {"min_screws": 4, "snap_fit": "yes", "opening": "yes"}, "BASE": {"opening": "yes"}},
-        "cables": [{"cable": "HARNESS", "ends": ["USB_PORT", "SWITCH"], "max_length_mm": 150}],
+        "cables": [{"cable": "HARNESS", "ends": ["USB_PORT", "SWITCH"], "max_length_mm": 150, "min_bend_mm": 5, "route": []},
+                   {"cable": "BATTERY_WIRES", "ends": ["BATTERY", "PCB"], "max_length_mm": 150, "min_bend_mm": 5, "route": []}],
+        "approved": [{"fix": kind, "part": part, "topics": ["strength", "heat", "electrical", "cost", "manufacture"], "by": "test"} for kind, part in (
+            ("move", "PCB"), ("fewer_screws", "COVER"), ("snap_fit", "COVER"), ("one_screw_type", "FAN_SCREW"), ("removal_direction", "BATTERY"))],
         "thermal": [], "ports": [{"part": "USB_PORT", "side": "+X"}, {"part": "SWITCH", "side": "+X"}], "keep_out": [],
         "complete": ["cables", "thermal", "ports", "keep_out"]}
 _seen = {}
@@ -157,8 +160,10 @@ def test_snap_fit():
 
 def test_opening_in_the_floor_frees_the_battery():
     f = next(f for f in of(found("A", FULL), "removal_direction") if f["part"] == "BATTERY")
-    assert f["direction"] == "-Z" and f["steps"] == [16, 4] and f["safety"] == ["FAIL", "PASS"]
-    assert f["verdict"] == "Feasible with modifications"
+    assert f["direction"] == "-Z" and f["steps"] == [17, 12] and f["safety"] == ["FAIL", "PASS"]
+    # the cover still has to come off to unplug the battery, and nobody checked that plug and wires pass the opening
+    assert f["verdict"] == "Needs engineering verification"
+    assert [c["check"] for c in f["checks"] if c["result"] == "unknown"] == ["cables"]
     assert any("deeper" in c["text"] for c in f["checks"])                 # the lid sticks out below
     assert not of(found("A", full(BASE={"opening": "no"})), "removal_direction")
 

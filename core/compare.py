@@ -51,6 +51,7 @@ def compare(a, b):
             "delta": _delta(pa["final_score"], pb["final_score"]),
             "steps": [pa["metrics"].get("n_steps"), pb["metrics"].get("n_steps")],
             "seconds": [_seconds(pa), _seconds(pb)],
+            "range_s": [pa["metrics"].get("range_s"), pb["metrics"].get("range_s")],
             "gate": [pa["gate_triggered"], pb["gate_triggered"]],
             "safety": [pa.get("safety"), pb.get("safety")],
             "criteria_delta": {c: round(pb["criteria"][c]["score"] - pa["criteria"][c]["score"], 1)

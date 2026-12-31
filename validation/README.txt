@@ -30,6 +30,13 @@ You need three things. Fill them in and run the analysis (command at the bottom)
      Stop it when the component is fully out. Do 3 trials per component.
    - Time the removal only, not the reassembly. Practise the order once before the first trial.
    - One row per trial. Leave out items you did not time.
+   - Record every attempt, also a bad one:
+       experience   first = never taken this component out before, practised = has done it. First attempts are kept but not
+                    compared, because the estimate is for someone who knows the product
+       order        1, 2, 3 ... in the order this person worked (the web page counts it)
+       errors       wrong moves: dropped screw, wrong part, wrong tool
+       damage       what broke, empty if nothing did
+       video        link or file name
 
 3. obstruction_truth.csv  (independent of the tool)
    - From the physical mock-up (or by inspecting the CAD yourself) list every part
@@ -41,7 +48,14 @@ You need three things. Fill them in and run the analysis (command at the bottom)
 A verdict needs at least 10 components rated by 3 reviewers, 6 components timed 3 times each and 10 listed
 parts. These minimums are the team's own choice. With less the report says TOO LITTLE DATA.
 Rows whose revision is EXAMPLE are ignored.
-Do not calibrate the times (core.timemodel calibrate) with the same trials that prove the accuracy.
+Do not fit the times (core.timemodel, core.access) on the product that proves the accuracy. The fit writes down which files it
+has seen, and a test on the same product is then shown as NOT A TEST.
+
+4. repeatability  (two people, the same CAD file)
+   - Each person starts from the CAD file alone, checks the part list and calculates the score. They do not talk to each other.
+   - The second person uses another computer, or an own parts list with:
+       python -m core.pipeline analyze FILE.step --bom SECOND.csv --no-memory --out runs/SECOND
+   - Compare: python -m core.repro runs/FIRST runs/SECOND
 
 First analyse both versions with the current program, so that no old results are used:
   python -m core.pipeline compare assemblies/output/appliance_revA.step assemblies/output/appliance_revB.step --bom-a assemblies/output/bom_revA.csv --bom-b assemblies/output/bom_revB.csv --out runs/AB

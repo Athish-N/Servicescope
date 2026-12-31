@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from core.edim import VERSION
-from core.validate import MINIMUM, _k, _num, _rows
+from core.validate import MINIMUM, _k, _num, _rows, fitted_on, practised
 
 FEATURES = ["n_steps", "n_fasteners", "reach_depth_mm", "n_tools", "n_obstructing",
             "n_adhesive", "rule_min"]
@@ -208,13 +208,14 @@ if __name__ == "__main__":
 
     if args.cmd == "calibrate":
         times = {}
-        for r in _rows(args.trials):
+        for r in practised(_rows(args.trials)):
             v = _num(r.get("minutes"))
             if v and v > 0:
                 times.setdefault(_k(r.get("revision", ""), r.get("component", "")), []).append(v)
         reports = {k: json.loads(Path(p).read_text(encoding="utf-8")) for k, p in (s.split("=", 1) for s in args.score)}
         fit = fit_factor([(n, part["metrics"].get("estimated_repair_min"), times.get(_k(label, n), []))
                           for label, rep in reports.items() for n, part in rep["parts"].items()])
+        fit["fitted_on"] = fitted_on(reports.values())
         print(fit["status"])
         if fit["factor"]:
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -223,10 +224,12 @@ if __name__ == "__main__":
                   f"Written to {args.out}; it is used from now on. Delete the file to switch it off.")
     elif args.cmd == "train":
         paths = dict(s.split("=", 1) for s in args.score)
-        keys, X, y, rule = build_table(paths, _rows(args.trials))
+        keys, X, y, rule = build_table(paths, practised(_rows(args.trials)))
         if len(keys) == 0:
             raise SystemExit("No timed trials match the score reports. Check revision/component names.")
         model, rep = train(keys, X, y, rule, args.train_revs, args.test_revs, args.min_items)
+        rep["fitted_on"] = fitted_on([json.loads(Path(p).read_text(encoding="utf-8")) for k, p in paths.items()
+                                      if k.upper() not in {r.upper() for r in args.test_revs or []}])
         print_report(rep)
         if model is not None:
             Path(args.model).parent.mkdir(parents=True, exist_ok=True)

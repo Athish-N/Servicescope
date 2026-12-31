@@ -24,7 +24,8 @@ def has_word(name, words):
 
 def is_cable(part):
     """Wiring bends and is laid anew after a move, whatever the parts list calls it."""
-    return part.bom.get("fastener_type") == "cable" or bool(has_word(part.name, ("HARNESS", "CABLE", "WIRE", "WIRING")))
+    return part.bom.get("fastener_type") == "cable" or bool(has_word(part.name, ("HARNESS", "CABLE", "WIRE", "WIRING"))
+                                                           and not has_word(part.name, ("CLAMP", "HOLDER", "GLAND", "CARRIER", "CHAIN", "DUCT", "GUIDE", "MOUNT")))
 
 
 # ------------------------------------------------------------------ how often a part is repaired

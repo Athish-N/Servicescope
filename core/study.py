@@ -15,6 +15,7 @@ import csv
 import hashlib
 import json
 import math
+import pickle
 import subprocess
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -24,11 +25,13 @@ from core import validate
 from core.viewer import blind
 
 ROOT = Path(__file__).resolve().parent.parent
+MODELS = ROOT / "models"
+FITS = ("time_factor.json", "access_term.json", "time_model.pkl")      # learned from trials; they change the times
 NONE = "(none)"                       # the component comes straight out: observed, and nothing was in the way
 FILES = {"ratings": "expert_scores.csv", "trials": "timed_trials.csv", "steps": "steps.csv", "truth": "obstruction_truth.csv",
          "checklist": "checklist.csv"}
 COLUMNS = {"ratings": ["reviewer", "revision", "component", "ease_1_to_10", "safety_concern_y_n", "comment", "date"],
-           "trials": ["revision", "component", "trial", "tester", "minutes", "notes", "video_date", "date"],
+           "trials": ["revision", "component", "trial", "tester", "minutes", "notes", "video_date", "date", "experience", "order", "errors", "damage", "video"],
            "steps": ["revision", "component", "trial", "tester", "step", "start_s", "end_s", "seconds"],
            "truth": ["observer", "revision", "component", "part", "tag", "date"],
            "checklist": ["person", "revision", "component", "screws", "other_parts", "tools", "date"]}
@@ -43,6 +46,24 @@ def code_sha():
     for f in sorted((ROOT / "core").glob("*.py")):
         h.update(f.name.encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest()
+
+
+def model_hashes(names=FITS):
+    """{file: hash} of what was learned from people and is in use."""
+    return {n: hashlib.sha256((MODELS / n).read_bytes()).hexdigest() for n in names if (MODELS / n).is_file()}
+
+
+def _fits():
+    """{file: {sha256, fitted_on}}. fitted_on is None when the file does not say what it was learned from."""
+    out = {}
+    for n, sha in model_hashes().items():
+        try:
+            raw = (MODELS / n).read_bytes()
+            seen = json.loads(raw).get("fitted_on") if n.endswith(".json") else pickle.loads(raw)["report"].get("fitted_on")
+        except (ValueError, KeyError, TypeError, AttributeError, pickle.UnpicklingError, ImportError, EOFError):
+            seen = None
+        out[n] = {"sha256": sha, "fitted_on": seen}
+    return out
 
 
 def _commit():
@@ -63,7 +84,7 @@ def freeze(runs, out):
     out = Path(out)
     if (out / "predictions.json").exists():
         raise ValueError("predictions are already frozen here; use a new folder")
-    versions, metas, views = {}, [], {}
+    versions, metas, views, fits = {}, [], {}, _fits()
     for label, folder in runs.items():
         folder = Path(folder)
         f = folder / "summary.json"
@@ -75,24 +96,31 @@ def freeze(runs, out):
         if not rep["meta"].get("code_sha256"):
             raise ValueError(f"version {label} was analysed by an older program; analyse it again first")
         metas.append(rep["meta"])
+        if rep["meta"].get("models_sha256", model_hashes()) != model_hashes():
+            raise ValueError(f"the time corrections in the models folder were changed after version {label} was analysed; analyse it again first")
         found = {}
         for name, i in validate.report_items(label, rep).items():
             p = rep["parts"][name]
             found[name] = {"score": i["tool_score"], "band": p["band"], "safety": p.get("safety"), "gate": i["gate"],
                            "seconds": round(i["est_min"] * 60, 1) if i["est_min"] else None, "n_steps": i["n_steps"],
+                           "edim_s": round(i["edim_min"] * 60, 1) if i["edim_min"] else None, "second_name": i["second_name"],
+                           "second_s": round(i["second_min"] * 60, 1) if i["second_min"] else None,
+                           "range_s": p["metrics"].get("range_s"), "access": ((p.get("time") or {}).get("access") or {}).get("measured"),
                            "n_fasteners": i["n_fasteners"], "required_parts": sorted(i["required_parts"])}
         if not found:
             raise ValueError(f"version {label} has no component with a score")
         views[label] = blind((folder / s["files"]["viewer"]).read_text(encoding="utf-8"))
         versions[label] = {"step_file": s["input"], "step_sha256": rep["meta"]["step_sha256"],
                            "bom_sha256": hashlib.sha256((folder / s["files"]["bom"]).read_bytes()).hexdigest(),
+                           "seen_in_fit": next((x for x in (validate.used_for_fitting(rep, m["fitted_on"]) for m in fits.values() if m["fitted_on"]) if x), None),
                            "product": {"score": rep["product"]["final_score"], "safety": rep["product"].get("safety")},
                            "parts": sorted(n["id"] for n in nodes if n["id"] not in s["fixed"]), "components": found}
     for key, what in (("rules_sha256", "rules"), ("code_sha256", "program version")):
         if len({m[key] for m in metas}) > 1:
             raise ValueError(f"the versions were not analysed with the same {what}; analyse both again")
     d = {"format": 1, "frozen_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "code_sha256": metas[0]["code_sha256"],
-         "git_commit": _commit(), "rules_sha256": metas[0]["rules_sha256"], "rule_version": metas[0].get("rule_version"), "versions": versions}
+         "git_commit": _commit(), "rules_sha256": metas[0]["rules_sha256"], "rule_version": metas[0].get("rule_version"),
+         "models": {**fits, **{n: {"sha256": h} for n, h in model_hashes(("learned_parts.json",)).items()}}, "versions": versions}
     d["digest"] = _digest(d)
     out.mkdir(parents=True, exist_ok=True)
     for label, page in views.items():                  # the forms still work when the run is deleted
@@ -120,6 +148,8 @@ def items(d):
             out[validate._k(label, name)] = {
                 "tool_score": c["score"], "n_steps": c["n_steps"], "n_fasteners": c["n_fasteners"], "gate": c["gate"],
                 "est_min": c["seconds"] / 60 if c["seconds"] else None, "required_parts": set(c["required_parts"]),
+                "edim_min": c["edim_s"] / 60 if c.get("edim_s") else None, "second_name": c.get("second_name"),
+                "second_min": c["second_s"] / 60 if c.get("second_s") else None,
                 "baseline_score": -(c["n_fasteners"] + c["n_steps"])}
     return out
 
@@ -186,6 +216,16 @@ def add(folder, kind, new):
             if not (_number(r["minutes"]) or 0) > 0:
                 raise ValueError(f"{where}: the time must be above 0")
             r["minutes"] = round(_number(r["minutes"]), 4)
+            r["experience"] = _plain(r["experience"]).lower()
+            if r["experience"] not in ("", "first", "practised"):
+                raise ValueError(f"{where}: the experience must be first or practised")
+            if str(r["errors"]).strip():
+                n = _number(r["errors"])
+                if n is None or n < 0 or n != int(n):
+                    raise ValueError(f"{where}: errors must be a whole number")
+                r["errors"] = int(n)
+            r["damage"], r["video"] = _plain(r["damage"]), _plain(r["video"])
+            r["order"] = 1 + sum(str(x["tester"]).strip().upper() == r[who].upper() for x in [*old, *out])
             r["trial"] = 1 + max([int(validate._num(x.get("trial")) or 0) for x in [*old, *out]
                                   if validate._k(x["revision"], x["component"]) == validate._k(r["revision"], r["component"])], default=0)
             last = 0.0
@@ -202,10 +242,22 @@ def add(folder, kind, new):
 
 
 def _append(folder, kind, new):
-    f = folder / FILES[kind]
+    f, names = folder / FILES[kind], COLUMNS[kind]
     fresh = not f.is_file()
+    if not fresh:
+        with open(f, newline="", encoding="utf-8-sig") as h:
+            old = csv.DictReader(h)
+            have, kept = old.fieldnames or [], list(old)
+        names = have + [c for c in names if c not in have]
+        if names != have:                              # written by an older version: add the new columns
+            part = f.with_suffix(".tmp")
+            with open(part, "w", newline="", encoding="utf-8-sig") as h:
+                w = csv.DictWriter(h, fieldnames=names, restval="", extrasaction="ignore")
+                w.writeheader()
+                w.writerows(kept)
+            part.replace(f)
     with open(f, "a", newline="", encoding="utf-8-sig" if fresh else "utf-8") as h:
-        w = csv.DictWriter(h, fieldnames=COLUMNS[kind], extrasaction="ignore")
+        w = csv.DictWriter(h, fieldnames=names, restval="", extrasaction="ignore")
         if fresh:
             w.writeheader()
         w.writerows({k: _cell(v) for k, v in r.items()} for r in new)
@@ -225,10 +277,24 @@ def analyse(folder):
     n = sum(bool(early(r.get("video_date"))) for r in got["trials"])
     if n:
         notes.append(f"{n} videos are older than the frozen predictions")
-    factor = ROOT / "models" / "time_factor.json"
-    if factor.is_file():
-        notes.append("a time calibration exists. Trials that were used for it cannot prove that the times are right")
-    return d, rep, validate.claims(rep), notes
+    found = validate.claims(rep)
+    seen = {v: x["seen_in_fit"] for v, x in d["versions"].items() if x.get("seen_in_fit")}
+    if seen:
+        said = " and ".join(f"version {v} ({how})" for v, how in seen.items())
+        notes.append(f"the times were fitted on {said}. A test of the times needs another product")
+        for c in found:
+            if c["id"] in ("time", "saving", "tables") and c["verdict"] != "NO DATA":
+                c.update(verdict="NOT A TEST", note=f"The times were fitted on {said}")
+    elif any(n in FITS and not m.get("fitted_on") for n, m in d.get("models", {}).items()):
+        notes.append("a time correction is in use that does not say what it was learned from. Trials that were used for it cannot prove that the times are right")
+    if code_sha() != d["code_sha256"]:
+        notes.append("the program was changed after the predictions were frozen. The frozen predictions are still the ones that are tested")
+    t = rep.get("trials") or {}
+    if t.get("first_attempts"):
+        notes.append(f"{t['first_attempts']} first attempts are kept but not compared: the estimate is for someone who knows the product")
+    if t.get("damaged"):
+        notes.append(f"in {t['damaged']} trials something was damaged")
+    return d, rep, found, notes
 
 
 def _time(text):
@@ -257,6 +323,12 @@ if __name__ == "__main__":
             for c in found:
                 print(f"\n{c['claim']}\n  target {c['target']}, result {c['result']}, 95% interval {c['interval']}, data: {c['data']}\n"
                       f"  {c['verdict']}{'. ' + c['note'] if c['note'] else ''}")
+            print()
+            for line in validate.figure_lines(rep.get("figures") or {}):
+                print(line)
+            for b in rep.get("baselines") or []:
+                print(f"{b['label']:<40} rank correlation {'-' if b['rho'] is None else b['rho']}, time error "
+                      f"{'-' if b['time_error_pct'] is None else str(b['time_error_pct']) + '%'}{'. ' + b['note'] if b['note'] else ''}")
             for n in notes:
                 print("\nNote:", n)
     except ValueError as e:

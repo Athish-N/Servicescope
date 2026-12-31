@@ -81,11 +81,17 @@ async function showParts() {
 /* ---------- result ---------- */
 const safety = v => v ? `<span class="${v === 'PASS' ? 'good' : v.startsWith('FAIL') ? 'bad' : 'fair'}">Safety ${esc(v)}</span>` : '';
 
+const span = r => `${Math.round(r[0])} to ${Math.round(r[1])} s`;
+
 function times(c) {
-  const t = c.time;
+  const t = c.time, a = t.access;
   return `<details><summary><b>Removal time ${Math.round(t.removal_s)} s</b></summary><div class="scroll"><table>
       <tr><th>Task</th><th class="n">Times</th><th class="n">Seconds each</th><th class="n">Total</th><th>Source</th></tr>
       ${t.rows.map(r => `<tr><td>${esc(r.what)}</td><td class="n">${r.count}</td><td class="n">${r.each_s}</td><td class="n">${r.total_s}</td><td class="mute">${esc(r.source)}</td></tr>`).join('')}</table></div>
+      ${t.range_s ? `<p class="mute">Range ${span(t.range_s)}: ${esc(t.range_note)}.</p>` : ''}
+      ${a && a.measured ? `<p class="mute">Limited access: ${a.measured.tool} fasteners with little room for the tool, ${a.measured.hand} places with little room for the hand, ${a.measured.depth} cm of depth, ${a.measured.sight} fasteners out of sight. Adds ${a.s} s (${esc(a.note)}).</p>` : ''}
+      ${t.second ? `<p class="mute">${esc(t.second.name)} table: ${t.second.removal_s == null ? 'no value for ' + esc(t.second.missing.join(', ')) : Math.round(t.second.removal_s) + ' s, for comparison, not scored'}.</p>` : ''}
+      ${(c.bundles || []).map(b => `<p class="mute">Counted together: ${esc(b)}.</p>`).join('')}
       <p class="mute">Reassembly about ${Math.round(t.reassembly_s)} s (${esc(t.reassembly_note)}).
       ${c.recorded_min ? `Service records: ${c.recorded_min} min for the whole repair, not scored.` : ''}</p></details>`;
 }
@@ -101,6 +107,8 @@ function sources(s) {
   const x = s.sensitivity;
   return `${x ? `<div class="card"><h2>Sensitivity</h2><p>${x.low === null ? '' : `Product score ${x.low} to ${x.high}. Largest effect: ${esc(x.largest)}. `}Two components change places in ${x.order_changed} of ${x.cases} cases.</p>
       <p class="mute">${esc(x.what)}.</p></div>` : ''}
+    ${(s.flexible || []).length ? `<div class="card"><h2>Parts that are not rigid</h2><ul>${s.flexible.map(b => `<li>${esc(b[0].toUpperCase() + b.slice(1))}.</li>`).join('')}</ul></div>` : ''}
+    ${(s.bundles || []).length ? `<div class="card"><h2>How bundles are counted</h2><ul>${s.bundles.map(b => `<li>${esc(b[0].toUpperCase() + b.slice(1))}.</li>`).join('')}</ul></div>` : ''}
     ${s.basis ? `<div class="card"><details><summary><b>Where the numbers come from</b></summary><div class="scroll"><table><tr><th>Number</th><th>Value</th><th>Basis</th></tr>
       ${s.basis.map(b => `<tr><td>${esc(b.what)}</td><td>${esc(b.value)}</td><td>${esc(b.basis)}</td></tr>`).join('')}</table></div></details></div>` : ''}`;
 }
@@ -112,7 +120,7 @@ function component(c) {
   const lost = c.justification.losses;
   return `<details><summary><b>${esc(c.name)}</b>
       ${safety(c.safety)}
-      <span class="mute">${c.repair ? `repaired ${esc(c.repair.level)}, ` : ''}${plural(c.steps, 'step')}, ${c.seconds == null ? c.minutes + ' min' : 'about ' + Math.round(c.seconds) + ' s to remove'}</span>
+      <span class="mute">${c.repair ? `repaired ${esc(c.repair.level)}, ` : ''}${plural(c.steps, 'step')}, ${c.range_s ? span(c.range_s) + ' to remove' : c.seconds == null ? c.minutes + ' min' : 'about ' + Math.round(c.seconds) + ' s to remove'}</span>
       <span class="${tone(c.score)}"><strong>${c.score}</strong> ${esc(c.band)}</span></summary>
     <div class="inner"><p>${esc(c.justification.summary)}</p>
       ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
@@ -136,8 +144,8 @@ function showResult(j) {
     const p = s.product, c = s.confidence;
     view.innerHTML = `<div class="card">
         <div class="mute">Serviceability</div>
-        ${p.final_score === null ? `<div class="big">No score</div><div>${p.withheld ? esc(p.withheld) : `Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.`}</div>`
-          : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}. Parts repaired often count more.</div>${p.calculation ? `<div class="mute">${esc(p.calculation)}</div>` : ''}`}
+        ${p.final_score === null ? `<div class="big">No score</div><div>${p.withheld ? esc(p.withheld) : `Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.`}${p.why ? ` ${esc(p.why)}.` : ''}</div>`
+          : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}. Parts repaired often count more.</div>${p.damage_unknown ? `<div class="mute">Not known: ${esc(p.damage_unknown)}.</div>` : ''}${p.capped ? `<div class="bad">Product score ${esc(p.capped.why)}</div>` : ''}${p.calculation ? `<div class="mute">${esc(p.calculation)}</div>` : ''}`}
         ${p.safety ? `<p>${safety(p.safety + (p.gate_triggered_on.length ? ': ' + p.gate_triggered_on.join(', ') : ''))}</p>` : ''}
         <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
           ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<span id="fixbox"></span><a class="btn plain" href="/constraints/${ID}">Constraints</a>` : ''}<a class="btn plain" href="/report/${ID}">PDF report</a><a class="btn plain" href="${base + encodeURIComponent(f.report)}">Text report</a>

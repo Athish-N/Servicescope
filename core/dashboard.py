@@ -66,6 +66,12 @@ def _show(x):
     return "n/a" if x is None else x
 
 
+def _span(d, i):
+    """Lowest and highest removal time of one version."""
+    r = d["range_s"][i]
+    return f"{r[0]:.0f} to {r[1]:.0f}" if r else _show(d["seconds"][i])
+
+
 def _counts(a, b, n):
     """How much the component weighs in each product score."""
     x, y = (f'{(r["parts"][n].get("repair") or {}).get("weight", 1):g}x' for r in (a, b))
@@ -135,7 +141,7 @@ def fix_card(fixes, step_file=None, made=None, rebuilt=None):
     if fixes["together"]:
         out.append('<details><summary>Kept together</summary>' + li(
             f'{escape(a)} and {escape(b)}: {escape(why)}' for a, b, why in fixes["together"]) + '</details>')
-    out.append('<p class="mute">Checked: room, support, screws, distance to fans and your constraints. Not checked: temperature, strength and cost. '
+    out.append('<p class="mute">Checked from the shape: room, support, screws, thread length, wall thickness, screwdriver room, distance to fans, and your constraints. Not checked: strength, temperature, electrical function, cost and manufacturability. '
                'An engineer has to approve every change.</p></div>')
     return "".join(out)
 
@@ -192,13 +198,18 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
     # product cards
     gate_a, gate_b = a["product"]["gate_triggered_on"], b["product"]["gate_triggered_on"]
     out.append('<h2>Product score</h2><div class="grid">')
+    late = []
     for label, rep, gates in (("Revision A", a, gate_a), ("Revision B", b, gate_b)):
         p = rep["product"]
         g = f'<div class="{_tone(p.get("safety"))}">Safety {escape(p["safety"])}{": " + escape(", ".join(gates)) if gates else ""}</div>' if p.get("safety") else ""
         out.append(f'<div class="card"><div class="mute">{label}</div><div class="big">{_show(p["final_score"])}</div>'
                    f'<span class="pill">{escape(p["band"])}</span>{g}</div>')
+    for label, rep in (("A", a), ("B", b)):
+        if rep["product"].get("capped"):
+            late.append(f'<p class="bad">Revision {label}: product score {escape(rep["product"]["capped"]["why"])}</p>')
     out.append(f'<div class="card"><div class="mute">Change</div><div class="big {_cls(P["delta"])}">{_sign(P["delta"])}</div>'
                f'<div class="mute">points out of 100</div></div></div>')
+    out += late
     # does the better version stay better when the team's own weights and times are changed?
     if a["meta"].get("rules_sha256") == b["meta"].get("rules_sha256") == _sha(RULES):
         w = winner(a, b, yaml.safe_load(RULES.read_text(encoding="utf-8")))
@@ -222,7 +233,7 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
         gate = " &rarr; ".join(f'<span class="{_tone(s)}">{escape(s)}</span>' if s else "&mdash;" for s in d["safety"])
         out.append(f'<tr><td>{escape(n)}</td><td class="n">{_show(d["a"])}</td><td class="n">{_show(d["b"])}</td>'
                    f'<td>{_delta_bar(d["delta"])}</td><td class="n">{_show(d["steps"][0])} &rarr; {_show(d["steps"][1])}</td>'
-                   f'<td class="n">{_show(d["seconds"][0])} &rarr; {_show(d["seconds"][1])}</td><td class="n">{_counts(a, b, n)}</td><td>{gate}</td></tr>')
+                   f'<td class="n">{_span(d, 0)} &rarr; {_span(d, 1)}</td><td class="n">{_counts(a, b, n)}</td><td>{gate}</td></tr>')
     out.append('</table>')
     for key, label in (("only_in_a", "A"), ("only_in_b", "B")):
         if c[key]:

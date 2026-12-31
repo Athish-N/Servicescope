@@ -41,7 +41,7 @@ def test_review_then_score(client):
     if s["state"] == "done":                     # nothing was unclear: the list can still be edited
         assert s["editable"]
     lines = client.get(f"/parts/{job}").get_json()["lines"]
-    assert sum(len(l["parts"]) for l in lines) == 38
+    assert sum(len(l["parts"]) for l in lines) == 41
     r = client.post(f"/confirm/{job}", json={"types": {"SWITCH": "other", "HARNESS": "structure"}, "fixed": "BASE"})
     assert r.status_code == 200
     names = {c["name"] for c in wait(client, job)["summary"]["components"]}
@@ -58,9 +58,9 @@ def test_two_versions_are_compared(client):
     a = upload(client, out + "appliance_revA.step", out + "bom_revA.csv")
     assert wait(client, a)["partner"] is None
     b = upload(client, out + "appliance_revB.step", out + "bom_revB.csv", against=a)
-    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(68.2)}
+    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(68.0)}
     page = client.get(f"/compare/{a}/{b}")
-    assert page.status_code == 200 and "68.2" in page.text and "83.3" in page.text
+    assert page.status_code == 200 and "68.0" in page.text and "82.5" in page.text
     assert client.get(f"/compare/{a}/0000000000").status_code == 404
 
 
@@ -95,7 +95,7 @@ def test_auto_fix_improves_revision_a(client):
     assert page.status_code == 200 and "Reachable with these moves" in page.text
     fixes = json.loads((web.RUNS / job / "autofix.json").read_text(encoding="utf-8"))
     after = json.loads((web.RUNS / job / "fix/after/summary.json").read_text(encoding="utf-8"))
-    assert fixes["reachable"] > fixes["score"] == pytest.approx(68.2)
+    assert fixes["reachable"] > fixes["score"] == pytest.approx(68.0)
     assert after["product"]["final_score"] == pytest.approx(fixes["reachable"], abs=0.2)
 
 
@@ -114,7 +114,7 @@ def test_repair_and_position_are_set_on_the_page(client):
     client.post(f"/confirm/{job}", json={"types": {}, "settings": {"BATTERY": {"repair": "rarely", "position": "locked", "keep_near": ["FAN", "NOPE"]},
                                                                   "FAN": {"repair": "rarely"}, "SWITCH": {"repair": "rarely"}, "PCB": 5}})
     s = wait(client, job)["summary"]
-    assert s["product"]["final_score"] == pytest.approx(75.4)          # all equal: the plain average
+    assert s["product"]["final_score"] == pytest.approx(75.0)          # all equal: the plain average
     shown = {c["name"]: c for c in client.get(f"/parts/{job}").get_json()["settings"]}
     assert (shown["BATTERY"]["position"], shown["BATTERY"]["keep_near"], shown["BATTERY"]["assumed"]) == ("locked", ["FAN"], "often")
 
@@ -209,7 +209,8 @@ def test_constraints_are_edited_on_the_page_and_decide_the_verdict(client):
     assert d["constraints"]["parts"] == {} and "BASE" in next(p for p in d["parts"] if p["name"] == "BATTERY")["touches"]
     bad = client.post(f"/constraints/{job}/data", json={"parts": {"NOPE": {"position": "fixed"}}})
     assert bad.status_code == 400 and "NOPE" in bad.get_json()["error"]
-    ok = {"parts": {"COVER": {"min_screws": 4, "opening": "no"}, "BASE": {"opening": "no"}}, "complete": ["thermal"]}
+    ok = {"parts": {"COVER": {"min_screws": 4, "opening": "no"}, "BASE": {"opening": "no"}}, "complete": ["thermal"],
+          "approved": [{"fix": "fewer_screws", "part": "COVER", "topics": ["heat", "electrical", "cost", "manufacture"], "by": "test"}]}
     assert client.post(f"/constraints/{job}/data", json=ok).status_code == 200
     assert client.get(f"/constraints/{job}/data").get_json()["constraints"]["parts"]["COVER"]["min_screws"] == 4
     page = auto_fix(client, job)

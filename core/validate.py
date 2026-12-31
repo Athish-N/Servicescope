@@ -113,6 +113,66 @@ def kendall_w(table):
     return 12 * s / low if low > 0 else NAN
 
 
+def icc(table):
+    """Agreement of raters on the same scale, two-way random effects, absolute agreement (Shrout and Fleiss 1979): one rater
+    alone = ICC(2,1), the mean of all = ICC(2,k). table: one row per rater."""
+    x = np.asarray(table, float).T                     # items x raters
+    n, k = x.shape
+    if n < 3 or k < 2:
+        return NAN, NAN
+    m = x.mean()
+    rows, cols = k * ((x.mean(1) - m) ** 2).sum(), n * ((x.mean(0) - m) ** 2).sum()
+    bms, jms = rows / (n - 1), cols / (k - 1)
+    ems = (((x - m) ** 2).sum() - rows - cols) / ((n - 1) * (k - 1))
+    one, mean = bms + (k - 1) * ems + k * (jms - ems) / n, bms + (jms - ems) / n
+    return (float((bms - ems) / one) if one else NAN, float((bms - ems) / mean) if mean else NAN)
+
+
+def kappa(a, b):
+    """Cohen's kappa of two people who sorted the same things into classes."""
+    n = len(a)
+    same = sum(x == y for x, y in zip(a, b)) / n
+    chance = sum((list(a).count(c) / n) * (list(b).count(c) / n) for c in set(a) | set(b))
+    return 1.0 if chance == 1 else (same - chance) / (1 - chance)
+
+
+def agreement(est, obs):
+    """How far estimates are from measurements. Bland-Altman: mean difference and the limits that hold 95 % of the differences.
+    R2 is taken against the line estimate = measured, not against a fitted line, which would hide a constant error."""
+    est, obs = np.asarray(est, float), np.asarray(obs, float)
+    d = est - obs
+    sd = float(d.std(ddof=1)) if len(d) > 1 else NAN
+    total = float(((obs - obs.mean()) ** 2).sum())
+    return {"n": len(d), "mape": float(100 * np.mean(np.abs(d) / obs)), "bias": float(d.mean()), "sd": sd,
+            "limits": (float(d.mean() - 1.96 * sd), float(d.mean() + 1.96 * sd)), "r2": 1 - float((d ** 2).sum()) / total if total else NAN}
+
+
+def practised(rows):
+    """Trials that may be compared with the estimate: eDiM times are for someone who knows the product. No entry counts as practised."""
+    return [r for r in rows if (r.get("experience") or "").strip().lower() != "first"]
+
+
+# ------------------------------------------------------------------ fitting products and test products
+def _names(rep):
+    return sorted({str(x).upper() for n, p in rep["parts"].items() for x in (n, *(y for s in p["steps"] for y in (s["part"], *s.get("with", []))))})
+
+
+def fitted_on(reports):
+    """What a fit has seen, so that the same product cannot be used as a test later."""
+    return [{"file": r["meta"].get("step_file"), "step_sha256": r["meta"].get("step_sha256"), "names": _names(r)} for r in reports]
+
+
+SAME_PRODUCT = 0.7           # share of common part names; two different products of this project share up to 0.62
+
+
+def used_for_fitting(rep, used):
+    """"same file", "same product" (most part names are the same, so it is a version of it) or None."""
+    if any(u["step_sha256"] == rep["meta"].get("step_sha256") for u in used):
+        return "same file"
+    mine = set(_names(rep))
+    return "same product" if any(len(mine & set(u["names"])) >= SAME_PRODUCT * len(mine | set(u["names"])) for u in used if mine or u["names"]) else None
+
+
 # ------------------------------------------------------------------ loading
 def load_items(score_paths):
     """score_paths: {label: path}. Returns {(label, component): dict}."""
@@ -130,6 +190,7 @@ def report_items(label, rep):
         if p["final_score"] is None:
             continue                       # not analysed: nothing to compare
         m = p["metrics"]
+        second = (p.get("time") or {}).get("second") or {}
         steps = p["steps"]
         required = {s["part"] for s in steps[:-1]}
         for s in steps[:-1]:
@@ -139,6 +200,8 @@ def report_items(label, rep):
             "n_steps": m.get("n_steps", 0),
             "n_fasteners": m.get("n_fasteners", 0),
             "est_min": m["scored_s"] / 60 if m.get("scored_s") else m.get("estimated_repair_min"),
+            "edim_min": p["time"]["removal_s"] / 60 if p.get("time") else None,
+            "second_min": second["removal_s"] / 60 if second.get("removal_s") else None, "second_name": second.get("name"),
             "gate": p["gate_triggered"],
             "required_parts": {p.upper() for p in required},
             # baseline checklist: count fasteners and removal steps (higher = harder)
@@ -263,14 +326,15 @@ def analyze_experts(items, rows):
 
 
 def analyze_trials(items, rows):
-    obs = {}
+    obs, given = {}, [r for r in rows if _num(r.get("minutes"))]
+    rows = practised(given)
     for r in rows:
         v = _num(r.get("minutes"))
         key = _k(r.get("revision", ""), r.get("component", ""))
         if v is not None and v > 0 and key in items and items[key]["est_min"]:
             obs.setdefault(key, []).append(v)
     if not obs:
-        return {"error": "no timed trials found"}
+        return {"error": "only first attempts were timed; practised trials are needed" if given and not rows else "no timed trials found"}
     per, errs = [], []
     for k in sorted(obs):
         mean = float(np.mean(obs[k]))
@@ -284,7 +348,32 @@ def analyze_trials(items, rows):
             "bias_pct": round(100 * float(np.mean([(d["estimated_min"] - d["observed_min"]) / d["observed_min"] for d in per])), 1),
             "mean_abs_pct_error": round(100 * float(np.mean(errs)), 1),
             "share_within_target": round(float(np.mean([e < TARGETS["time_err"] for e in errs])), 2),
+            "first_attempts": len(given) - len(rows), "damaged": sum(bool((r.get("damage") or "").strip()) for r in given),
             "n_items": len(per), "n_timed_enough": sum(d["trials"] >= MINIMUM["trials"] for d in per)}
+
+
+def analyze_tables(items, rows):
+    """Which time table fits the trials better, on the parts both can time? None without a second table."""
+    names = [i["second_name"] for i in items.values() if i.get("second_min")]
+    if not names:
+        return None
+    obs = {}
+    for r in rows:
+        v, key = _num(r.get("minutes")), _k(r.get("revision", ""), r.get("component", ""))
+        if v is not None and v > 0 and items.get(key, {}).get("second_min") and items[key].get("edim_min"):
+            obs.setdefault(key, []).append(v)
+    good = {k: float(np.mean(v)) for k, v in obs.items() if len(v) >= MINIMUM["trials"]}
+    out = {"n_items": len(good), "better": None, "error_pct": {}, "ci95_difference": (NAN, NAN)}
+    err = {}
+    for name, col in (("eDiM", "edim_min"), (names[0], "second_min")):
+        err[name] = np.array([100 * abs(items[k][col] - v) / v for k, v in good.items()])
+        out["error_pct"][name] = round(float(err[name].mean()), 1) if len(good) else None
+    if len(good) < MINIMUM["timed"]:
+        return {**out, "verdict": f"TOO LITTLE DATA ({len(good)} of at least {MINIMUM['timed']} parts timed {MINIMUM['trials']} times)"}
+    gap = err["eDiM"] - err[names[0]]
+    lo, hi = out["ci95_difference"] = bootstrap(len(gap), lambda i: float(gap[i].mean()))
+    out["better"] = "eDiM" if hi < 0 else names[0] if lo > 0 else None
+    return {**out, "verdict": f"{out['better']} FITS BETTER" if out["better"] else "NO CLEAR DIFFERENCE"}
 
 
 def analyze_savings(items, rows):
@@ -321,6 +410,70 @@ def analyze_savings(items, rows):
             d["verdict"] = "CONFIRMED" if (lo > 0) == (d["predicted_s"] > 0) else "CONTRADICTED"
         out.append(d)
     return {"versions": labels[:2], "items": out} if out else {"error": "no component was timed in both versions"}
+
+
+METHODS = {"steps": "Step count", "checklist": "Checklist by hand", "edim": "Plain eDiM time", "access": "eDiM with what was learned from trials",
+           "score": "ServiceScope score"}
+
+
+def baselines(items, experts, trials):
+    """Every simpler method against the same people and the same stopwatch. A count becomes a time with one number of seconds per item,
+    taken from the other components, so no component helps to predict itself."""
+    rated, timed = {}, {}
+    for r in experts:
+        v, key = _num(r.get("ease_1_to_10")), _k(r.get("revision", ""), r.get("component", ""))
+        if v is not None and 1 <= v <= 10 and key in items:
+            rated.setdefault(key, []).append(v)
+    for r in practised(trials):
+        v, key = _num(r.get("minutes")), _k(r.get("revision", ""), r.get("component", ""))
+        if v is not None and v > 0 and items.get(key, {}).get("edim_min"):
+            timed.setdefault(key, []).append(v)
+    counted = {k for k, i in items.items() if i.get("checklist") is not None}
+    learned = any(i.get("edim_min") and i.get("est_min") and abs(i["est_min"] - i["edim_min"]) > 1e-3 * i["edim_min"] for i in items.values())
+    amount = {"steps": lambda i: i["n_steps"], "checklist": lambda i: -i["checklist"], "edim": lambda i: i["edim_min"], "access": lambda i: i["est_min"],
+              "score": lambda i: -i["tool_score"]}
+    use = lambda have: sorted(set(have) & counted if len(set(have) & counted) >= 3 else have)      # the same components for every method
+    R, T, out = use(rated), use(timed), []
+    for m, get in amount.items():
+        x = {"method": m, "label": METHODS[m], "rho": None, "n_rank": 0, "time_error_pct": None, "n_time": 0, "note": ""}
+        off = "nobody counted by hand" if m == "checklist" and not counted else "not fitted, so the same as plain eDiM" if m == "access" and not learned else None
+        if off:
+            out.append({**x, "note": off})
+            continue
+        if len(R) >= 3 and all(get(items[k]) is not None for k in R) and (m != "checklist" or set(R) <= counted):
+            r = spearman([-get(items[k]) for k in R], [np.mean(rated[k]) for k in R])
+            x.update(rho=None if np.isnan(r) else round(r, 3), n_rank=len(R))
+        if len(T) >= 3 and m != "score" and (m != "checklist" or set(T) <= counted):
+            a, obs = np.array([get(items[k]) for k in T], float), np.array([np.mean(timed[k]) for k in T])
+            if m in ("steps", "checklist"):
+                rest = lambda v: v.sum() - v
+                a = a * rest(a * obs) / np.maximum(rest(a * a), 1e-12)
+                x["note"] = "one time per item, learned from the other components"
+            x.update(time_error_pct=round(float(100 * np.mean(np.abs(a - obs) / obs)), 1), n_time=len(T))
+        out.append(x)
+    return out
+
+
+def figures(items, experts, trials):
+    """Figures without a target: they describe the data and are no claims."""
+    timed, by = {}, {}
+    for r in practised(trials):
+        v, key = _num(r.get("minutes")), _k(r.get("revision", ""), r.get("component", ""))
+        if v is not None and v > 0 and items.get(key, {}).get("est_min"):
+            timed.setdefault(key, []).append(60 * v)
+    for r in experts:
+        v, key = _num(r.get("ease_1_to_10")), _k(r.get("revision", ""), r.get("component", ""))
+        if v is not None and 1 <= v <= 10 and key in items:
+            by.setdefault(r.get("reviewer", "?"), {})[key] = v
+    keys, out = sorted(timed), {}
+    if len(keys) >= 3:
+        out["time"] = {**agreement([60 * items[k]["est_min"] for k in keys], [np.mean(timed[k]) for k in keys]),
+                       "enough": sum(len(v) >= MINIMUM["trials"] for v in timed.values()) >= MINIMUM["timed"]}
+    both = [k for k in sorted(items) if by and all(k in s for s in by.values())]
+    if len(by) >= 2 and len(both) >= 3:
+        one, mean = icc([[s[k] for k in both] for s in by.values()])
+        out["icc"] = {"one": one, "mean": mean, "raters": len(by), "n": len(both), "enough": len(by) >= MINIMUM["reviewers"] and len(both) >= MINIMUM["rated"]}
+    return out
 
 
 def analyze_truth(items, rows):
@@ -363,10 +516,15 @@ def analyze(items, experts=(), trials=(), truth=(), checklist=()):
     for k, n in counts.items():
         items[k]["checklist"] = -float(np.mean(n))
     rep = {"items": len(items)}
+    if experts or trials:
+        rep["baselines"], rep["figures"] = baselines(items, experts, trials), figures(items, experts, trials)
     for name, given, work in (("experts", experts, analyze_experts), ("trials", trials, analyze_trials),
-                              ("savings", trials, analyze_savings), ("truth", truth, analyze_truth)):
+                              ("savings", practised(trials), analyze_savings), ("truth", truth, analyze_truth)):
         if given:
             rep[name] = work(items, given)
+    tables = analyze_tables(items, practised(trials)) if trials else None
+    if tables:
+        rep["tables"] = tables
     return rep
 
 
@@ -409,6 +567,12 @@ def claims(rep):
         t["n_timed_enough"] if t else 0, MINIMUM["timed"], f"components timed {MINIMUM['trials']} times", met=bool(t) and t["mean_abs_pct_error"] < 100 * TARGETS["time_err"],
         certain=bool(t) and t["ci95_pct"][1] < 100 * TARGETS["time_err"], unit="%",
         note=f"On average the tool is {abs(t['bias_pct']):.0f}% too {'slow' if t['bias_pct'] > 0 else 'quick'}" if t else "")
+    b = rep.get("tables")
+    if b:
+        say("tables", f"Which time table fits better: {' or '.join(b['error_pct'])}", "none; the smaller error")
+        low, high = b["ci95_difference"]
+        out[-1].update(result=", ".join(f"{k} {v}%" for k, v in b["error_pct"].items() if v is not None) or "-", data=f"{b['n_items']} components",
+                       interval="-" if np.isnan(low) else f"{low:.1f} to {high:.1f}", verdict=b["verdict"], note="The interval is the difference of the two errors in points")
     seen = f"{o['n_rows']} parts seen by people, {len(o['items'])} components" if o else "none"
     say("recall", "The parts that have to come off first are found (recall)", f"above {100 * TARGETS['recall']:.0f}%", 100 * o["recall"] if o else None,
         tuple(100 * x for x in o["ci95_recall"]) if o else (NAN, NAN), seen, o["n_rows"] if o else 0, MINIMUM["truth"], "parts seen by people",
@@ -428,6 +592,18 @@ def _verdict(ok, have=1, need=1, what=""):
     if have < need:
         return f"TOO LITTLE DATA ({have} of at least {need} {what})"
     return "MET" if ok else "NOT MET"
+
+
+def figure_lines(f):
+    """The figures in words."""
+    out, few = [], " (below the smallest amount of data)"
+    t, i = f.get("time"), f.get("icc")
+    if t:
+        out.append(f"Times of {t['n']} components: mean error {t['mape']:.0f}% (MAPE), bias {t['bias']:+.1f} s, 95% of the differences between "
+                   f"{t['limits'][0]:.1f} and {t['limits'][1]:.1f} s (Bland-Altman), R2 {t['r2']:.2f} against estimate = measured{'' if t['enough'] else few}")
+    if i:
+        out.append(f"Agreement of {i['raters']} experts on {i['n']} components: ICC {i['one']:.2f} for one expert, {i['mean']:.2f} for their mean{'' if i['enough'] else few}")
+    return out
 
 
 def print_report(rep):
@@ -482,6 +658,14 @@ def print_report(rep):
             for d in o["items"]:
                 if d["missed"] or d["extra"]:
                     print(f"   {d['revision']}/{d['component']}: missed {d['missed'] or '-'}  extra {d['extra'] or '-'}")
+    f = rep.get("figures") or {}
+    for line in figure_lines(f):
+        print("  ", line)
+    if rep.get("baselines"):
+        print("\n4) SIMPLER METHODS, on the same components")
+        for b in rep["baselines"]:
+            print(f"   {b['label']:<40} rank correlation {'-' if b['rho'] is None else b['rho']}   time error "
+                  f"{'-' if b['time_error_pct'] is None else str(b['time_error_pct']) + '%'}   {b['note']}")
     print("\nNOTE: with this few items the numbers are indicative, not proof. Report n and the intervals.")
 
 
@@ -504,10 +688,10 @@ def write_templates(items, out_dir, reviewers=("R1", "R2", "R3"), trials=3):
 
     with open(out / "timed_trials_template.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["revision", "component", "trial", "tester", "minutes", "notes"])
+        w.writerow(["revision", "component", "trial", "tester", "minutes", "notes", "experience", "order", "errors", "damage", "video"])
         for rev, comp in keys:
             for t in range(1, trials + 1):
-                w.writerow([rev, comp, t, "", "", ""])
+                w.writerow([rev, comp, t, *[""] * 8])
 
     with open(out / "obstruction_truth_template.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

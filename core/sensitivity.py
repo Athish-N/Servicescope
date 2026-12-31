@@ -12,6 +12,7 @@ def cases(rep, rules):
     W = rules["criteria_weights"]
     target = rules["repair_time"]["target_max_min"] * 60
     cap = rules["safety"]["gate"]["cap"]
+    top = (rep["product"].get("capped") or {}).get("cap", 100.0)
     ok = {n: p for n, p in rep["parts"].items() if p["final_score"] is not None and p["criteria"]}
 
     def run(label, weights=W, time=1.0, equal=False):
@@ -26,7 +27,7 @@ def cases(rep, rules):
         share = {n: 1 if equal else p["repair"]["weight"] for n, p in ok.items()}
         whole = sum(share.values())
         return {"label": label, "parts": parts,
-                "product": round(sum(share[n] * parts[n] for n in ok) / whole, 1) if whole else None}
+                "product": min(float(top), round(sum(share[n] * parts[n] for n in ok) / whole, 1)) if whole else None}
     out = [run("as rated")]
     for c in W:
         for sign, word in ((-1, "lower"), (1, "higher")):

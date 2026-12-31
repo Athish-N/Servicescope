@@ -28,6 +28,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from core import cancel, constraints, loader, memory, pipeline, study
+from core.validate import figure_lines
 from core.dashboard import build_dashboard
 from core.design import locked_by_row, repair_rates
 from core.pdf_report import build_pdf
@@ -61,6 +62,8 @@ TYPES = {
     "nut": ("Nut", {"category": "fastener", "fastener_type": "nut"}),
     "washer": ("Washer", {"category": "fastener", "fastener_type": "washer"}),
     "clip": ("Clip", {"category": "fastener", "fastener_type": "clip"}),
+    "plug": ("Plug, pulled by hand", {"category": "fastener", "fastener_type": "plug"}),
+    "wires": ("Wires that belong to a part", {"category": "other", "fastener_type": "cable"}),
     "rivet": ("Rivet", {"category": "fastener", "fastener_type": "rivet"}),
     "adhesive": ("Glued item", {"category": "other", "fastener_type": "adhesive"}),
     "soldered": ("Soldered to a board", {"category": "other", "fastener_type": "soldered"}),
@@ -76,6 +79,8 @@ def _type_of(row):
         if ft == "cable":
             return ft
         return "battery" if row.get("material") == "Li-ion" else "component"
+    if ft == "cable" and cat == "other":
+        return "wires"
     if ft in TYPES and TYPES[ft][1]["category"] == cat:
         return ft
     return "screw" if cat == "fastener" else (cat if cat in TYPES else "unknown")
@@ -575,6 +580,25 @@ def delete(job_id):
     return jsonify(ok=True)
 
 
+# ---------------------------------------------------------------- limits
+STATES = [                                             # (result, state, what that means). "Validated by trial" needs trials
+    ("Which parts block which", "Checked on geometry", "Right on the test appliance, whose answer is known. On downloaded models only the result was looked through"),
+    ("Removal order", "Checked on geometry", "Every step is free of collisions in the model. A person may choose another order"),
+    ("Room for tool and hand", "Checked on geometry", "Measured in the model with assumed sizes of screwdriver and hand"),
+    ("Type of each part", "Checked on geometry", "Compared with the parts lists of four small products, all names hidden. Nobody has labelled the large models yet"),
+    ("Removal time", "Implemented", "Sum of published task times and team assumptions. No repair was timed"),
+    ("Score and weights", "Implemented", "The weights are the team's choice. No expert has rated a product"),
+    ("Safety PASS or FAIL", "Implemented", "Two rules of the team for lithium batteries. It is no safety certificate"),
+    ("Suggested changes", "Checked on geometry", "Collisions, support, screws, walls and removal are checked again. Nothing was built"),
+    ("EU view", "Implemented", "Aligned with one point of Regulation (EU) 2023/1669. It is no certificate"),
+]
+
+
+@app.get("/limits")
+def limits_page():
+    return render_template("limits.html", states=STATES, limits=LIMITS["parts"])
+
+
 # ---------------------------------------------------------------- validation
 FORMS = {
     "rate": ("Rating", "How easy is it to remove and replace each component in the field with ordinary tools? 1 = very hard, 10 = very easy."),
@@ -622,10 +646,10 @@ def studies():
 def study_page(sid):
     folder = _study(sid)
     try:
-        d, _, claims, notes = study.analyse(folder)
+        d, rep, claims, notes = study.analyse(folder)
     except ValueError as e:
         return render_template("study.html", problem=str(e))
-    return render_template("study.html", id=sid, d=d, claims=claims, notes=notes,
+    return render_template("study.html", id=sid, d=d, claims=claims, notes=notes, lines=figure_lines(rep.get("figures") or {}), baselines=rep.get("baselines"),
                            files=[f for f in study.FILES.values() if (folder / f).is_file()])
 
 

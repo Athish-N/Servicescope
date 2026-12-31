@@ -66,7 +66,7 @@ def test_battery_typo_does_not_raise_the_score(tmp_path):
     bom = tmp_path / "b.csv"
     bom.write_text(BOM.read_text(encoding="utf-8").replace("Li-ion", "Lithum"), encoding="utf-8")
     s = run_pipeline(STEP, tmp_path / "r", bom)
-    assert s["product"]["final_score"] == pytest.approx(68.2) and part(s, "BATTERY")["gate"]
+    assert s["product"]["final_score"] == pytest.approx(68.0) and part(s, "BATTERY")["gate"]
     assert "Lithum" in reasons(s) and s["confidence"]["level"] != "High"
 
 

@@ -7,6 +7,9 @@
     "BRACKET_SCREW_2",
     "THERMAL_PAD",
     "PCB",
+    "BATTERY_SOCKET",
+    "BATTERY_PLUG",
+    "BATTERY_WIRES",
     "COVER"
   ],
   "hidden_fasteners": [

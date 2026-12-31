@@ -45,7 +45,7 @@ NAME_RULES = [
      r"power supply|servos?|steppers?|solenoid|actuator|gearbox|encoder|l(ü|ue)fter|netzteil|pumpe)\b|电机|风扇", "component", "", ""),
     (r"\b(bearings?|kugellager|6\d\d(2rs|zz)?|f6\d\d(2rs|zz)?|lm\d+l?uu|mgn ?\d+[a-z]*|linear rail|gt2|pulleys?|"
      r"idlers?|sprockets?|hotend|nozzle|thermistor|extruder|heat ?break|hinges?|touchpad|trackpad|keyboard|springs?)\b", "component", "", ""),
-    (r"\b(harness|cables?|wires?|wiring|kabel|fpc|ffc|ribbon|belts?|ptfe( tubes?)?|hoses?|tubing|bowden)\b", "component", "cable", ""),
+    (r"\b(harness|cables?|wires?|wiring|kabel|fpc|ffc|ribbon|belts?|ptfe( tubes?)?|hoses?|tubing|bowden)\b(?!.*\b(tensioner|roller|pulley|idler|clamp|holder|gland|carrier|chain|duct|guide|mount|wheel)s?\b)", "component", "cable", ""),
     (r"\b(pin headers?|headers?|usb|hdmi|connectors?|sockets?|jack|ports?|plug|inlet|slot|switch|endstop|button|led|leds|display|"
      r"lcd|tft|screen|sensor|speaker|buzzer|camera|webcam|microphone|mic|headphone|antenna|module)\b", "component", "", ""),
     (r"\b(cpu|gpu|sdram|ram|pmic|controller|transceiver|capacitors?|resistors?|inductors?|diodes?|"
@@ -212,6 +212,28 @@ def settle_on_boards(rows, neighbours):
         if kind and len(on) == 1 and not any(row[q]["category"] == "fastener" for q in neighbours.get(n, [])):
             r.update(category="other", fastener_type="soldered", fastener_size="", drive="", material="",
                      confidence="medium", review="", reason=f"connector on {on[0]}: soldered, leaves with the board")
+
+
+def settle_plugs(rows, neighbours):
+    """A part named plug or connector that touches a cable is pulled by hand; the cable of one component leaves
+    with it; the socket under the plug stays on its board. Rows from a BOM are left alone."""
+    row = {r["instance"]: r for r in rows}
+    mine = lambda n: row[n].get("source") not in ("bom", "user", "memory", "assembly")
+    word = lambda n, w: re.search(w, re.sub(r"[_\W]+", " ", n.lower()))
+    wire = lambda n: row[n].get("fastener_type") == "cable"
+    for n in row:
+        near = neighbours.get(n, [])
+        if not (mine(n) and word(n, r"\b(plug|connector)\b") and any(map(wire, near))):
+            continue
+        say = dict(fastener_size="", drive="", material="", confidence="medium", review="")
+        row[n].update(category="fastener", fastener_type="plug", reason="name says plug, and it touches a cable", **{**say, "drive": "none"})
+        for q in near:
+            boards = [b for b in neighbours.get(q, []) if row[b].get("material") == "FR4"]
+            if mine(q) and word(q, r"\b(sockets?|headers?|receptacle)\b") and len(boards) == 1:
+                row[q].update(category="other", fastener_type="soldered", reason=f"socket of {n} on {boards[0]}: leaves with the board", **say)
+            ends = [b for b in neighbours.get(q, []) if row[b]["category"] == "component"]
+            if mine(q) and wire(q) and len(ends) == 1:
+                row[q].update(category="other", reason=f"wires of {ends[0]}, with the plug {n}", **say)
 
 
 def facts_of(parts):

@@ -5,10 +5,12 @@ What a designer knows and a CAD file does not say: constraints.yaml, one per mod
     PCB:   {position: movable, mounts: [STANDOFF_1, STANDOFF_2]}     # fixed, movable or conditional
     FAN:   {position: conditional, condition: "noise test again"}
     COVER: {min_screws: 4, snap_fit: "yes", opening: "no"}
-  cables:   [{cable: HARNESS, ends: [PCB, FAN], max_length_mm: 120}]
+  cables:   [{cable: HARNESS, ends: [PCB, FAN], max_length_mm: 120, slack_mm: 10, min_bend_mm: 8, route: [[0, 0, 20]]}]
+                                     # route: points in between, [] = straight; left out = not known
   thermal:  [{parts: [THERMAL_PAD, PCB]}]                            # must keep touching
   ports:    [{part: USB_PORT, side: "+X"}]                           # must stay in line with its opening
   keep_out: [{name: antenna, min: [0, 0, 0], max: [10, 10, 10]}]     # mm; nothing may be moved in here
+  approved: [{fix: move, part: PCB, topics: [heat, cost], by: "name"}]   # what an engineer has confirmed, see core/checks.py
   complete: [cables, thermal, ports, keep_out]                       # these lists name everything there is
 
 What is not stated is unknown, never "no problem": see verdict() in core/fixes.py.
@@ -19,14 +21,16 @@ import numpy as np
 import yaml
 
 from core import design
+from core.checks import TOPICS
 from core.sweep import touching
 
 POSITIONS = ("fixed", "movable", "conditional")
 PART_KEYS = ("position", "condition", "mounts", "min_screws", "snap_fit", "opening")
 LISTS = ("cables", "thermal", "ports", "keep_out")
 SIDES = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
-ITEM_KEYS = {"cables": {"cable", "ends", "max_length_mm"}, "thermal": {"parts"}, "ports": {"part", "side"},
+ITEM_KEYS = {"cables": {"cable", "ends", "max_length_mm", "slack_mm", "min_bend_mm", "route"}, "thermal": {"parts"}, "ports": {"part", "side"},
              "keep_out": {"name", "min", "max"}}
+KINDS = ("move", "fewer_screws", "one_screw_type", "snap_fit", "access_hatch", "removal_direction")
 NAMES = {"cables": "cables", "thermal": "thermal contacts", "ports": "ports", "keep_out": "keep-out zones"}
 
 
@@ -43,7 +47,7 @@ def check(raw, parts):
         if not ok:
             raise ValueError(f"constraints: {text}")
     need(isinstance(raw, dict), "this is not a constraints file")
-    odd = set(raw) - {"parts", "complete", *LISTS}
+    odd = set(raw) - {"parts", "complete", "approved", *LISTS}
     need(not odd, f"{', '.join(map(str, odd))} is not a known section")
     known = lambda n: need(isinstance(n, str) and n in names, f"there is no part named {n}")
     out = {"parts": {}}
@@ -81,6 +85,11 @@ def check(raw, parts):
                 need(isinstance(ends, list) and len(ends) == 2 and ends[0] != ends[1], f"{x['cable']} needs two ends")
                 [known(e) for e in ends]
                 need(_number(x.get("max_length_mm")) and x["max_length_mm"] > 0, f"{x['cable']} needs a length above 0 mm")
+                for k in ("slack_mm", "min_bend_mm"):
+                    need(x.get(k) is None or _number(x[k]) and x[k] >= 0, f"{x['cable']}: {k} must be 0 or more")
+                way = x.get("route")
+                need(way is None or isinstance(way, list) and all(isinstance(q, list) and len(q) == 3 and all(map(_number, q)) for q in way),
+                     f"{x['cable']}: the route must be a list of points with x, y and z")
             elif section == "thermal":
                 pair = x.get("parts")
                 need(isinstance(pair, list) and len(pair) == 2 and pair[0] != pair[1], "a thermal contact needs two parts")
@@ -93,6 +102,12 @@ def check(raw, parts):
                 need(all(isinstance(b, list) and len(b) == 3 and all(map(_number, b)) for b in box)
                      and all(a < b for a, b in zip(*box)), f"keep-out zone {x.get('name') or '(no name)'} needs min and max, with min below max")
         out[section] = [dict(x) for x in items]
+    out["approved"] = []
+    for x in raw.get("approved") or []:
+        need(isinstance(x, dict) and set(x) == {"fix", "part", "topics", "by"} and x["fix"] in KINDS and isinstance(x["part"], str)
+             and isinstance(x["topics"], list) and x["topics"] and set(map(str, x["topics"])) <= set(TOPICS) and str(x["by"] or "").strip(),
+             f"approved needs fix ({', '.join(KINDS)}), part, topics ({', '.join(TOPICS)}) and by, the name of the engineer")
+        out["approved"].append({**x, "by": str(x["by"]).strip()})
     done = raw.get("complete") or []
     need(isinstance(done, list) and set(map(str, done)) <= set(LISTS), "complete can only name " + ", ".join(LISTS))
     out["complete"] = [k for k in LISTS if k in done]
@@ -133,6 +148,50 @@ def locked(cons):
 
 
 # ------------------------------------------------------------------ checks after a change
+def drawn_length(mesh):
+    """Length of a cable as drawn, taken as one round wire: area = pi d L and volume = pi d d L / 4."""
+    v, a = abs(float(mesh.volume)), float(mesh.area)
+    return a * a / (4 * np.pi * v) if v > 0 else 0.0
+
+
+def _route(x, a, b):
+    """(length, tightest bend that fits, the corner) of a cable from a over its points to b. Bends are rounded evenly."""
+    near = lambda box, p: np.clip(p, box[0], box[1])
+    pts = [np.array(q, float) for q in x["route"]]
+    if pts:
+        pts = [near(a, pts[0]), *pts, near(b, pts[-1])]
+    else:
+        mid = (np.maximum(a[0], b[0]) + np.minimum(a[1], b[1])) / 2
+        pts = [near(a, mid), near(b, mid)]
+    legs = [q - p for p, q in zip(pts, pts[1:]) if np.linalg.norm(q - p) > 1e-6]
+    size = [float(np.linalg.norm(v)) for v in legs]
+    tight = np.inf
+    for i in range(len(legs) - 1):
+        cos = float(np.clip(legs[i] @ legs[i + 1] / (size[i] * size[i + 1]), -1, 1))
+        turn = np.arccos(cos)
+        if turn > 1e-3:                                # a leg between two bends is shared by both
+            room = min(size[i] / (1 if i == 0 else 2), size[i + 1] / (1 if i + 2 == len(legs) else 2))
+            tight = min(tight, room / np.tan(min(turn, np.pi - 1e-3) / 2))
+    return sum(size), tight
+
+
+def _cable(x, a, b, say):
+    """Length, slack and bends of one cable after a change. a, b: boxes of the parts at its ends."""
+    n, has, spare = x["cable"], x["max_length_mm"], x.get("slack_mm") or 0
+    straight = design.gap(a, b)
+    if straight + spare > has:
+        return say("cables", "fail", f"{n} is too short: its ends are {straight:.0f} mm apart, it has {has:g} mm{f' with {spare:g} mm slack' if spare else ''}")
+    if x.get("route") is None:
+        return say("cables", "unknown", f"the route of {n} is not listed: about {np.abs(a.mean(0) - b.mean(0)).sum():.0f} mm around corners, it has {has:g} mm")
+    length, bend = _route(x, a, b)
+    if length + spare > has:
+        return say("cables", "fail", f"{n} is too short: its route is {length:.0f} mm{f' plus {spare:g} mm slack' if spare else ''}, it has {has:g} mm")
+    if x.get("min_bend_mm") is None:
+        return say("cables", "unknown", f"the smallest bend that {n} allows is not listed")
+    if bend < x["min_bend_mm"]:
+        return say("cables", "fail", f"{n} would bend to {bend:.0f} mm, it allows {x['min_bend_mm']:g} mm")
+
+
 def _inside(zone, p):
     """True if the part reaches into the zone (a box)."""
     import trimesh
@@ -162,12 +221,7 @@ def examine(cons, old, new, changed, sections, touched=None):
                 a, b = x["ends"]
                 if not {a, b} & changed or a not in now or b not in now:
                     continue
-                straight = design.gap(now[a].bounds, now[b].bounds)
-                around = float(np.abs(now[a].bounds.mean(0) - now[b].bounds.mean(0)).sum())
-                if straight > x["max_length_mm"]:
-                    say(section, "fail", f"{x['cable']} is too short: {a} and {b} are {straight:.0f} mm apart, it has {x['max_length_mm']:g} mm")
-                elif around > x["max_length_mm"]:
-                    say(section, "unknown", f"{x['cable']} may be too short: about {around:.0f} mm around corners, it has {x['max_length_mm']:g} mm")
+                _cable(x, now[a].bounds, now[b].bounds, say)
             elif section == "thermal":
                 a, b = x["parts"]
                 if not {a, b} & changed:
@@ -196,7 +250,7 @@ def examine(cons, old, new, changed, sections, touched=None):
         elif section == "cables":
             listed = {x["cable"] for x in cons["cables"]}
             for p in new:
-                if design.is_cable(p) and p.category == "component" and p.name not in listed:
+                if design.is_cable(p) and p.category in ("component", "other") and p.name not in listed:
                     say(section, "unknown", f"{p.name}: its ends and length are not listed")
         if len(out) == before:
             say(section, "ok", f"{NAMES[section]} kept")

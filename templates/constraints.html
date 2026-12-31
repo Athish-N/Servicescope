@@ -8,8 +8,10 @@ input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}</style>
 const ID = {{ job_id|tojson }}, view = document.getElementById('view');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SIDES = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'], ASK = {'': 'Not stated', yes: 'Yes', no: 'No'};
-const LISTS = {cables: ['Cables', ['Cable', 'From', 'To', 'Longest (mm)']], thermal: ['Thermal contacts', ['Part', 'Touches']],
-  ports: ['Ports', ['Part', 'Opening at']], keep_out: ['Keep-out zones (mm, coordinates of the CAD file)', ['Name', 'X from', 'Y from', 'Z from', 'X to', 'Y to', 'Z to']]};
+const LISTS = {cables: ['Cables', ['Cable', 'From', 'To', 'Length (mm)', 'Slack (mm)', 'Smallest bend (mm)', 'Route: x y z; x y z, or straight']], thermal: ['Thermal contacts', ['Part', 'Touches']],
+  ports: ['Ports', ['Part', 'Opening at']], keep_out: ['Keep-out zones (mm, coordinates of the CAD file)', ['Name', 'X from', 'Y from', 'Z from', 'X to', 'Y to', 'Z to']],
+  approved: ['Confirmed by an engineer', ['Change', 'Part', 'Topics: strength, heat, electrical, cost, manufacture', 'Name']]};
+const CHANGES = {move: 'Move', fewer_screws: 'Fewer screws', one_screw_type: 'One screw type', snap_fit: 'Snap fit', access_hatch: 'Hatch, same side', removal_direction: 'Hatch, other side'};
 let d, c;
 
 const select = (key, now, opts, title) => `<select data-k="${key}" aria-label="${esc(title)}">${Object.entries(opts).map(([k, v]) =>
@@ -18,7 +20,9 @@ const input = (key, now, title, number) => `<input type="${number ? 'number' : '
 const parts = (key, now, title) => select(key, now, Object.fromEntries([['', 'Choose'], ...d.names.map(n => [n, n])]), title);
 
 function cells(s, x) {
-  if (s === 'cables') return [parts('cable', x.cable, 'Cable'), parts('a', x.ends?.[0], 'From'), parts('b', x.ends?.[1], 'To'), input('max', x.max_length_mm, 'Longest', true)];
+  if (s === 'cables') return [parts('cable', x.cable, 'Cable'), parts('a', x.ends?.[0], 'From'), parts('b', x.ends?.[1], 'To'), input('max', x.max_length_mm, 'Length', true),
+    input('slack', x.slack_mm, 'Slack', true), input('bend', x.min_bend_mm, 'Smallest bend', true), input('route', x.route && (x.route.map(p => p.join(' ')).join('; ') || 'straight'), 'Route')];
+  if (s === 'approved') return [select('fix', x.fix ?? 'move', CHANGES, 'Change'), input('part', x.part, 'Part'), input('topics', (x.topics || []).join(', '), 'Topics'), input('by', x.by, 'Name')];
   if (s === 'thermal') return [parts('a', x.parts?.[0], 'Part'), parts('b', x.parts?.[1], 'Touches')];
   if (s === 'ports') return [parts('part', x.part, 'Part'), select('side', x.side ?? '+X', Object.fromEntries(SIDES.map(v => [v, v])), 'Opening at')];
   return [input('name', x.name, 'Name'), ...['min', 'max'].flatMap(m => [0, 1, 2].map(i => input(m + i, x[m]?.[i], m + ' ' + 'XYZ'[i], true)))];
@@ -42,7 +46,7 @@ function show() {
     ${Object.entries(LISTS).map(([s, [title, heads]]) => `<div class="card"><h2>${title}</h2><div class="scroll"><table data-list="${s}"><tr>${heads.map(h => `<th>${h}</th>`).join('')}<th></th></tr>
       ${c[s].map(x => line(s, x)).join('')}</table></div>
       <div class="actions"><button class="plain" type="button" data-add="${s}">Add</button></div>
-      <label class="check"><input type="checkbox" data-done="${s}"${c.complete.includes(s) ? ' checked' : ''}> This list names all of them (tick it also when there are none)</label></div>`).join('')}
+      ${s === 'approved' ? '' : `<label class="check"><input type="checkbox" data-done="${s}"${c.complete.includes(s) ? ' checked' : ''}> This list names all of them (tick it also when there are none)</label>`}</div>`).join('')}
     <div class="card"><button id="save">Save</button> <a class="btn plain" href="/files/${ID}/constraints.yaml" id="file"${d.saved ? '' : ' hidden'}>constraints.yaml</a>
       <p id="msg" role="status" style="margin:10px 0 0"></p></div>`;
   view.querySelectorAll('[data-add]').forEach(b => b.onclick = () =>
@@ -63,9 +67,11 @@ function read() {
   });
   for (const s in LISTS) {
     out[s] = [...view.querySelectorAll(`[data-list="${s}"] tr`)].slice(1).map(row).map(r =>
-      s === 'cables' ? {cable: r.cable, ends: [r.a, r.b], max_length_mm: num(r.max)} : s === 'thermal' ? {parts: [r.a, r.b]} : s === 'ports' ? r
+      s === 'cables' ? {cable: r.cable, ends: [r.a, r.b], max_length_mm: num(r.max), ...(r.slack ? {slack_mm: num(r.slack)} : {}), ...(r.bend ? {min_bend_mm: num(r.bend)} : {}),
+        ...(r.route ? {route: /^straight$/i.test(r.route) ? [] : r.route.split(';').map(p => p.trim().split(/[\s,]+/).map(Number))} : {})}
+        : s === 'approved' ? {...r, topics: r.topics.split(',').map(t => t.trim().toLowerCase()).filter(Boolean)} : s === 'thermal' ? {parts: [r.a, r.b]} : s === 'ports' ? r
         : {name: r.name, min: [0, 1, 2].map(i => num(r['min' + i])), max: [0, 1, 2].map(i => num(r['max' + i]))});
-    if (view.querySelector(`[data-done="${s}"]`).checked) out.complete.push(s);
+    if (view.querySelector(`[data-done="${s}"]`)?.checked) out.complete.push(s);
   }
   return out;
 }

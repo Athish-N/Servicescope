@@ -9,6 +9,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from core.compare import label
+from core.scoring import access_text, second_table
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -82,10 +83,14 @@ def build_pdf(summary, path):
         out.insert(4, tint(f"Safety: {product['safety']}", {"PASS": "Good", "FAIL": "Critical"}.get(product["safety"]), 12))
     if product.get("calculation"):
         out.append(t(f"Parts that are repaired often count more: {product['calculation']}", small))
+    if product.get("capped"):
+        out.append(t(f"Product score {product['capped']['why']}."))
+    if product.get("damage_unknown"):
+        out.append(t(f"Not known: {product['damage_unknown']}."))
     out += [t("Components, hardest first", h2)]
     rows = [[t(x, P("th", fontName=bold)) for x in ("Component", "Score", "Rating", "Steps", "Removal (s)", "Repaired", "Safety")]]
     for c in scored:
-        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t(f"{c['seconds']:.0f}"), t(c.get("repair", {}).get("level", "-")),
+        rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t("{:.0f} to {:.0f}".format(*c["range_s"]) if c.get("range_s") else f"{c['seconds']:.0f}"), t(c.get("repair", {}).get("level", "-")),
                      tint(c["safety"], {"PASS": "Good", "FAIL": "Critical"}.get(c["safety"])) if c["safety"] else t("no rule")])
     if scored:
         out.append(table(rows, (56, 16, 22, 16, 20, 24, 26)))
@@ -107,7 +112,12 @@ def build_pdf(summary, path):
         x = c["time"]
         block += [Spacer(1, 1.5 * mm), Paragraph("<b>Removal time:</b> " + escape(
             " + ".join(f"{r['count']} x {r['each_s']:g} ({r['what']})" for r in x["rows"])
-            + f" = {x['removal_s']:.0f} s. Reassembly about {x['reassembly_s']:.0f} s, {x['reassembly_note']}."
+            + f" = {x['removal_s']:.0f} s. "
+            + (f"Range {x['range_s'][0]:.0f} to {x['range_s'][1]:.0f} s: {x['range_note']}. " if x.get("range_s") else "")
+            + (f"Limited access: {access_text(x['access'])}. " if x.get("access") else "")
+            + (f"{second_table(x['second'])}. " if x.get("second") else "")
+            + "".join(f"Counted together: {b}. " for b in c.get("bundles", []))
+            + f"Reassembly about {x['reassembly_s']:.0f} s, {x['reassembly_note']}."
             + (f" Service records: {c['recorded_min']:g} min for the whole repair, not scored." if c["recorded_min"] else "")), body)]
         block += [Paragraph("<b>EU 2023/1669 view:</b> " + escape("; ".join(
             f"{k} {c['standards'][k]['points']}/5 ({c['standards'][k]['why']})" for k in ("depth", "fasteners", "tools"))), body)]
@@ -119,6 +129,10 @@ def build_pdf(summary, path):
             out += block
     if len(scored) > DETAILED:
         out.append(t(f"Reasons are printed for the {DETAILED} lowest scores; the rest are in the text report.", small))
+    if summary.get("flexible"):
+        out += [t("Parts that are not rigid", h2)] + [Paragraph("• " + escape(b[:1].upper() + b[1:]), small) for b in summary["flexible"]]
+    if summary.get("bundles"):
+        out += [t("How bundles are counted", h2)] + [Paragraph("• " + escape(b[:1].upper() + b[1:]), small) for b in summary["bundles"]]
     x = summary["sensitivity"]
     if x:
         out += [t("Sensitivity", h2), t((f"Product score {x['low']} to {x['high']} in {x['cases']} cases. Largest effect: {x['largest']}. "

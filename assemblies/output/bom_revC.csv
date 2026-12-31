@@ -25,6 +25,9 @@ STANDOFF_3,42,PCB standoff,structure,Brass,,,
 PCB_SCREW_3,43,PCB screw M3x6,fastener,Steel,screw,M3,Phillips
 STANDOFF_4,42,PCB standoff,structure,Brass,,,
 PCB_SCREW_4,43,PCB screw M3x6,fastener,Steel,screw,M3,Phillips
+BATTERY_SOCKET,44,Battery socket,other,Mixed,soldered,,
+BATTERY_PLUG,33,Battery plug,fastener,Nylon,plug,,none
+BATTERY_WIRES,34,Battery wires,other,Copper,cable,,
 FAN,50,40 mm fan,component,Mixed,,,
 FAN_SCREW_1,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
 FAN_SCREW_2,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
@@ -32,7 +35,7 @@ FAN_SCREW_3,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
 FAN_SCREW_4,51,Fan screw M3x10,fastener,Steel,screw,M3,Phillips
 USB_PORT,60,USB port board,component,Mixed,,,
 SWITCH,61,Power switch,component,Mixed,,,
-HARNESS,62,Wire harness,component,Copper,,,
+HARNESS,62,Wire harness,component,Copper,cable,,
 HARNESS_CLIP_1,63,Harness clip,fastener,Nylon,clip,,none
 HARNESS_CLIP_2,63,Harness clip,fastener,Nylon,clip,,none
 FOOT_1,70,Rubber foot,other,Rubber,adhesive,,

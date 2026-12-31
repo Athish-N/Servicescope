@@ -14,6 +14,7 @@ Run from the servicescope folder:
 """
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -243,6 +244,55 @@ def find_snaps(parts, matrix, tilted=()):
 
 
 def plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried, plugged):
+    """See _plan_all. A step that pulls a plug also says under "plug" what it disconnects."""
+    plans = _plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried, plugged)
+    plugs = {p.name for p in parts if is_plug(p)}
+    for plan in plans.values() if plugs else []:
+        for s in plan["steps"]:
+            if s["part"] in plugs:
+                s["plug"] = sorted(n for n, fs in locking.items() if s["part"] in fs)
+    by, memo = {p.name: p for p in parts}, {}
+    for t, plan in plans.items():                      # a group is separated by hand: not possible out of a closed shell
+        for s in plan["steps"] if plan["ok"] else []:
+            if t not in (s["part"], *s.get("unit", [])) or not s.get("unit"):
+                continue
+            for shell in _gripped(matrix, t) & {s["part"], *s["unit"]}:
+                if by[shell].category == "fastener":
+                    continue
+                if (t, shell) not in memo:
+                    memo[t, shell] = is_sealed(by[t], by[shell])
+                if memo[t, shell]:
+                    plans[t] = {"target": t, "ok": False, "steps": [], "group": [shell],
+                                "error": f"{t} is sealed inside {shell}: nothing of it can be seen from outside"}
+                else:
+                    s["held_in"] = shell
+    return plans
+
+
+def _gripped(matrix, name):
+    """Parts that block this one on all six sides."""
+    ways = matrix.get(name) or {}
+    return set.intersection(*(set(q) for q in ways.values())) if len(ways) == 6 else set()
+
+
+SEALED_SHARE = 0.01          # of all straight views from its surface; less than that is a hole for a wire, not an opening
+
+
+def is_sealed(part, shell):
+    """True if practically no straight line leads from the surface of the part out of the shell."""
+    from core.clearance import _open_ways
+    T = np.asarray(part.mesh.triangles)
+    order = np.argsort(-np.asarray(part.mesh.area_faces), kind="stable")[:60]
+    P = T[order].mean(axis=1)
+    D = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z], float)
+    D /= np.linalg.norm(D, axis=1, keepdims=True)
+    m = shell.mesh
+    ways = _open_ways(P, np.repeat(D[None], len(P), axis=0), np.zeros((len(P), 1), np.bool_), np.asarray(m.vertices, float),
+                      np.asarray(m.faces, np.int64), np.array([0, len(m.faces)]), m.bounds[:1].copy(), m.bounds[1:].copy())
+    return float(ways.sum()) / (len(P) * len(D)) < SEALED_SHARE
+
+
+def _plan_all(targets, parts, matrix, fixed, attached, locking, centers, carried, plugged):
     """A removal plan for every target. Only targets that cannot come out otherwise get a second
     try in which snap-fit lids may be unclipped, and a third in which parts may be tilted on their
     way out; those steps say so under "snap" and "tilt"."""
@@ -322,11 +372,58 @@ def _in_the_way(targets, matrix, shut, attached):
     return list(seen)
 
 
+def is_plug(part):
+    return part.category == "fastener" and part.bom.get("fastener_type") == "plug"
+
+
+def is_wire(part):
+    return part.bom.get("fastener_type") == "cable"
+
+
+def _declared(plug, by_name):
+    """Parts named in the parts list under "connects"."""
+    return [n for n in re.split(r"\s*;\s*", plug.bom.get("connects") or "") if n in by_name]
+
+
+def plugged_wires(parts, G):
+    """{cable: [its plugs]} for cables whose plug is a part of its own in the CAD file."""
+    by_name, out = {p.name: p for p in parts}, {}
+    for p in filter(is_plug, parts):
+        for n in {*G.neighbors(p.name), *_declared(p, by_name)}:
+            if is_wire(by_name[n]):
+                out.setdefault(n, []).append(p.name)
+    return out
+
+
+def find_plugs(parts, G, attached):
+    """{plug: [parts it connects]}: what the parts list says, else what the plug and its cable touch."""
+    by_name = {p.name: p for p in parts}
+    out = {}
+    for p in filter(is_plug, parts):
+        ends = _declared(p, by_name) or [n for n in G.neighbors(p.name) if by_name[n].category != "fastener"]
+        out[p.name] = sorted({attached.get(n, n) for n in ends})
+    return out
+
+
+def declare_plugs(parts, G):
+    """Write into the parts list what every plug connects, so that it stays known when parts are moved."""
+    ends = find_plugs(parts, G, find_attached(parts, G))
+    wires = plugged_wires(parts, G)
+    for p in filter(is_plug, parts):
+        if not p.bom.get("connects"):
+            p.bom = {**p.bom, "connects": "; ".join(dict.fromkeys(ends[p.name] + sorted(w for w in wires if p.name in wires[w])))}
+
+
 def find_attached(parts, G):
     """Glued parts (labels, pads, feet) and soldered parts travel with what they are fixed to."""
     by_name = {p.name: p for p in parts}
-    attached = {}
+    attached, wires = {}, plugged_wires(parts, G)
     for p in parts:
+        if is_wire(p) and p.category == "other" and p.name in wires:      # the wires of a battery leave with it
+            ends = [n for n in G.neighbors(p.name) if by_name[n].category == "component"]
+            if len(ends) == 1:
+                attached[p.name] = ends[0]
+            continue
         if p.bom.get("fastener_type") in TRAVELS_WITH_SCREW:
             screws = [n for n in G.neighbors(p.name) if by_name[n].bom.get("fastener_type") == "screw"]
             if screws:
@@ -375,9 +472,14 @@ def soldered_to(attached, parts):
 
 def find_locking(parts, G):
     """locking[part] = fasteners that hold it. A nut or washer on a screw counts as that screw."""
-    rides = {a: h for a, h in find_attached(parts, G).items() if G.nodes[a]["category"] == "fastener"}
-    fasteners = [n for n, d in G.nodes(data=True) if d["category"] == "fastener" and n not in rides]
+    attached = find_attached(parts, G)
+    rides = {a: h for a, h in attached.items() if G.nodes[a]["category"] == "fastener"}
+    plugs = find_plugs(parts, G, attached)
+    fasteners = [n for n, d in G.nodes(data=True) if d["category"] == "fastener" and n not in rides and n not in plugs]
     holds = {}
+    for f, ends in plugs.items():                      # first in the list: disconnect before anything else is undone
+        for q in ends:
+            holds.setdefault(q, []).append(f)
     for f in fasteners:
         for q in G.nodes[f].get("fastens", []):
             holds.setdefault(q, []).append(f)
@@ -424,10 +526,18 @@ def find_loose(parts, G, plans, attached, plugged):
 
 
 def find_plugged(parts, G):
-    """{part: [cables that touch it]}, fasteners left out."""
-    cables = {p.name for p in parts if p.bom.get("fastener_type") == "cable"}
-    return {p.name: sorted(c for c in G.neighbors(p.name) if c in cables)
-            for p in parts if cables and p.category != "fastener" and p.name not in cables}
+    """{part: [cables that touch it]}, fasteners left out. A cable with a plug of its own is not unplugged where
+    it touches something: it is listed under its own name only, so that the planner knows that it bends."""
+    cables = {p.name for p in parts if is_wire(p)}
+    own = set(plugged_wires(parts, G))
+    out = {p.name: sorted(c for c in G.neighbors(p.name) if c in cables - own)
+           for p in parts if cables and p.category != "fastener" and p.name not in cables}
+    return {**out, **{c: [c] for c in own}}
+
+
+def connected(parts, G, attached, plugged):
+    """Components for which the CAD file shows how they are connected: a plug or a cable that touches them."""
+    return {n for ends in find_plugs(parts, G, attached).values() for n in ends} | {n for n, cs in plugged.items() if cs}
 
 
 def print_plan(res):

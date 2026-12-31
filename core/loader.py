@@ -99,7 +99,7 @@ def diagnose_step(path):
 CATEGORIES = ("structure", "component", "fastener", "other", "unknown")
 SAME_WORD = {"structures": "structure", "structural": "structure", "components": "component", "fasteners": "fastener",
              "others": "other"}
-FASTENER_WORDS = [(r"glue|adhesive|tape", "adhesive"), (r"solder", "soldered"), (r"press|insert", "pressed"),
+FASTENER_WORDS = [(r"plug|connector", "plug"), (r"glue|adhesive|tape", "adhesive"), (r"solder", "soldered"), (r"press|insert", "pressed"),
                   (r"screw|bolt|stud", "screw"), (r"washer", "washer"), (r"\bnuts?\b", "nut"), (r"rivet", "rivet"),
                   (r"snap", "snap"), (r"clip|latch", "clip"), (r"cable|wire", "cable")]
 DRIVES = [(r"security|tamper", "security"), (r"torx|^t ?\d+$|star", "Torx"), (r"phillips|philips|cross|^ph ?\d$", "Phillips"),

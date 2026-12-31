@@ -81,7 +81,7 @@ def test_part_listed_twice_with_different_details_is_reported(tmp_path):
 def test_bom_rows_without_a_part_are_reported(tmp_path):
     f = _write(tmp_path, BOM_A.read_text(encoding="utf-8") + "\nEXTRA_SCREW,99,x,fastener,Steel,screw,M3,Phillips\n")
     s = pipeline.run_pipeline(A, tmp_path / "out", f)
-    assert s["product"]["final_score"] == pytest.approx(68.2)
+    assert s["product"]["final_score"] == pytest.approx(68.0)
     assert any("EXTRA_SCREW" in r for r in s["confidence"]["reasons"])
 
 
@@ -102,7 +102,7 @@ def test_part_names_stay_unique(monkeypatch):
         return parts, note
     monkeypatch.setattr(loader, "_read_named_parts", renamed)
     names = [p.name for p in loader.load_assembly(A)[0]]
-    assert len(names) == len(set(names)) == 38
+    assert len(names) == len(set(names)) == 41
 
 
 # ---------------------------------------------------------------- service records

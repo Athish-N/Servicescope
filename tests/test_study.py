@@ -33,17 +33,17 @@ def test_frozen_file_names_code_rules_and_cad_files(frozen):
     d = json.loads((frozen / "predictions.json").read_text(encoding="utf-8"))
     a = d["versions"]["A"]
     assert all(len(x) == 64 for x in (d["code_sha256"], d["rules_sha256"], a["step_sha256"], a["bom_sha256"], d["digest"]))
-    assert d["frozen_at"] and a["components"]["BATTERY"]["seconds"] == pytest.approx(101.4) and a["product"]["score"] == 68.2
+    assert d["frozen_at"] and a["components"]["BATTERY"]["seconds"] == pytest.approx(103.2) and a["product"]["score"] == 68.0
     assert study.load(frozen)["digest"] == d["digest"]
     items = study.items(d)
-    assert items["B", "BATTERY"]["est_min"] == pytest.approx(74.4 / 60, abs=0.001) and "COVER" in items["B", "BATTERY"]["required_parts"]
+    assert items["B", "BATTERY"]["est_min"] == pytest.approx(76.2 / 60, abs=0.001) and "COVER" in items["B", "BATTERY"]["required_parts"]
 
 
 def test_changed_predictions_are_refused(frozen, runs):
     with pytest.raises(ValueError, match="already"):
         study.freeze(runs, frozen)
     f = frozen / "predictions.json"
-    f.write_text(f.read_text(encoding="utf-8").replace("68.2", "88.2"), encoding="utf-8")
+    f.write_text(f.read_text(encoding="utf-8").replace("68.0", "88.0"), encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         study.load(frozen)
 
@@ -153,7 +153,7 @@ def test_study_on_the_web_page(client):
     page = client.get(s + "/view/A").text                                       # nobody may see the prediction before answering
     shown = json.JSONDecoder().raw_decode(page.split("const D = ", 1)[1])[0]
     assert shown["blind"] and not any(shown[k] for k in ("product", "scores", "plans", "heat", "needed_by", "clearance", "subsystems", "attached"))
-    assert "68.2" not in json.dumps(form) and "steps" not in json.dumps(form) and "68.2" not in json.dumps({**shown, "shapes": 0, "parts": 0})
+    assert "68.0" not in json.dumps(form) and "steps" not in json.dumps(form) and "68.0" not in json.dumps({**shown, "shapes": 0, "parts": 0})
     row = dict(reviewer="Asha", revision="A", component="BATTERY", ease_1_to_10="4", safety_concern_y_n="N")
     assert client.post(s + "/rows/ratings", json=[row]).status_code == 200
     again = client.post(s + "/rows/ratings", json=[row])

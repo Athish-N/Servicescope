@@ -17,13 +17,16 @@ PCB_SCREW_1,150,Pcb Screw 1,fastener,Steel,screw,M3,Phillips
 PCB_SCREW_2,160,Pcb Screw 2,fastener,Steel,screw,M3,Phillips
 PCB_SCREW_3,170,Pcb Screw 3,fastener,Steel,screw,M3,Phillips
 PCB_SCREW_4,180,Pcb Screw 4,fastener,Steel,screw,M3,Phillips
-FAN,190,Fan,component,Mixed,,,
-FAN_SCREW_1,200,Fan Screw 1,fastener,Steel,screw,M3,Phillips
-FAN_SCREW_2,210,Fan Screw 2,fastener,Steel,screw,M3,Phillips
-FAN_SCREW_3,220,Fan Screw 3,fastener,Steel,screw,M3,Phillips
-FAN_SCREW_4,230,Fan Screw 4,fastener,Steel,screw,M3,Phillips
-USB_PORT,240,Usb Port,component,Mixed,,,
-SWITCH,250,Switch,component,Mixed,,,
-HARNESS,260,Harness,component,Copper,,,
-HARNESS_CLIP_1,270,Harness Clip 1,fastener,PLA,clip,,none
-HARNESS_CLIP_2,280,Harness Clip 2,fastener,PLA,clip,,none
+BATTERY_SOCKET,190,Battery Socket,other,Mixed,soldered,,
+BATTERY_PLUG,200,Battery Plug,fastener,Nylon,plug,,none
+BATTERY_WIRES,210,Battery Wires,other,Copper,cable,,
+FAN,220,Fan,component,Mixed,,,
+FAN_SCREW_1,230,Fan Screw 1,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_2,240,Fan Screw 2,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_3,250,Fan Screw 3,fastener,Steel,screw,M3,Phillips
+FAN_SCREW_4,260,Fan Screw 4,fastener,Steel,screw,M3,Phillips
+USB_PORT,270,Usb Port,component,Mixed,,,
+SWITCH,280,Switch,component,Mixed,,,
+HARNESS,290,Harness,component,Copper,cable,,
+HARNESS_CLIP_1,300,Harness Clip 1,fastener,PLA,clip,,none
+HARNESS_CLIP_2,310,Harness Clip 2,fastener,PLA,clip,,none

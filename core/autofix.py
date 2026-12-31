@@ -24,7 +24,7 @@ from core.collide import inset
 from core.clearance import evaluate_clearance, part_data
 from core.contacts import build_contact_graph, graph_to_dict
 from core.units import load_for_bom
-from core.removal import build_blocking_matrix, find_attached, find_locking, find_plugged, plan_all, soldered_to, stays_with
+from core.removal import build_blocking_matrix, connected, declare_plugs, find_attached, find_locking, find_plugged, is_wire, plan_all, plugged_wires, soldered_to, stays_with
 from core.edim import part_info, weight_range
 from core.scoring import _read_service, score_assembly
 
@@ -51,8 +51,12 @@ def analyse(parts, rules, fixed, service=None, keep=None):
                      centers, carried, find_plugged(parts, G))
     removal = {"fixed": sorted(fixed), "attached": attached, "matrix": matrix, "plans": plans}
     clear = evaluate_clearance(part_data(parts), removal, rules)
+    from core.pipeline import trial_fits               # the same times as in the result the user sees
+    (factor, _), (fit, _) = trial_fits()
     rep = score_assembly(part_info(parts), plans, contacts, rules, sorted(fixed), attached, {}, service or {},
-                         clear, mass=weight_range(parts))
+                         clear, None, factor, weight_range(parts), fit)
+    rep["screw_room"] = {n: (v["shaft_status"], v["hand_status"]) for n, v in clear["fasteners"].items()}
+    rep["removal_plans"] = plans
     return rep, plans, locking, attached
 
 
@@ -102,10 +106,13 @@ class Design:
     def __init__(self, parts, rules, fixed, service, cons=None):
         self.parts, self.rules, self.fixed, self.service, self.cons = parts, rules, fixed, service, cons
         constraints.apply(cons, parts)
+        self.G = build_contact_graph(parts, tol=0.1)
+        declare_plugs(parts, self.G)
         self.matrix = {}
         self.rep, self.plans, self.locking, self.attached = analyse(parts, rules, fixed, service, self.matrix)
         self.by_name = {p.name: p for p in parts}
-        self.G = build_contact_graph(parts, tol=0.1)
+        self.connected = connected(parts, self.G, self.attached, find_plugged(parts, self.G))
+        self.wires = plugged_wires(parts, self.G)
         self.locked = {**design.locked_parts(parts, rules, fixed), **constraints.locked(cons)}
         self.pairs = design.keep_together(parts, rules)
         self.air = design.airflow(parts, rules)
@@ -174,6 +181,8 @@ class Design:
         before, after, holes = overlaps(self.parts, moving), overlaps(new, moving), set()
         for m in moving:
             for hit in sorted(after[m] - before[m]):
+                if is_wire(self.by_name[hit]):
+                    continue                                       # it bends: reported in checks()
                 if self.by_name[m].category == "fastener" and hit in self.G.neighbors(m):
                     holes.add(hit)                                 # its hole has to move as well
                 else:
@@ -212,6 +221,9 @@ class Design:
                          if s not in moving and design.is_cable(self.by_name[s]) and self.by_name[s].category == "component"})
         cables = cables or sorted(p.name for p in self.parts if design.is_cable(p) and p.category == "component")
         listed = {x["cable"] for x in (self.cons or {}).get("cables", [])}
+        pulled = sorted(w for w, plugs in self.wires.items() if set(plugs) & moving)
+        if set(pulled) - listed:
+            out.append(note("cables", "unknown", f"{', '.join(pulled)} must be laid anew and can still reach"))
         if set(cables) - listed and any(self.by_name[m].category == "component" for m in moving):
             out.append(note("cables", "unknown", f"{', '.join(cables[:3])} can still reach"))
         for m, s in _lost_contacts(self.G, H, moving):
@@ -291,14 +303,20 @@ def _try_moves(state, budget):
                     steps = [{"op": "shift", "parts": sorted(moving), "axis": "XYZ"[axis], "mm": dist}]
                     kinds = dict.fromkeys(fixes.kind_of(m) for m in [blocker, *sorted(moving)] if state.by_name[m].category != "fastener")
                     base = sorted({s for m in moving for s in state.G.neighbors(m) if s not in moving and state.by_name[s].category == "structure"})
-                    fix, _ = fixes.finish(state, new, rep, "move", blocker, steps, notes,
+                    fix, why = fixes.finish(state, new, rep, "move", blocker, steps, notes,
                                           [{"part": k, "change": f"{dist:+g} mm along {'XYZ'[axis]}"} for k in kinds]
                                           + [{"part": b, "change": "move the mounting points"} for b in base], (changes, None))
-                    results.append({"fix": fix, "verdict": fixes.verdict(notes), "move": blocker, "axis": "XYZ"[axis], "mm": dist,
+                    if why:
+                        if "screwdriver" in why:
+                            reasons.append(why)
+                            continue
+                        notes = notes + [fixes.K.engineer(state.cons, "move", blocker, [])]
+                    said = fix["checks"] if fix else notes
+                    results.append({"fix": fix, "verdict": fixes.verdict(said), "move": blocker, "axis": "XYZ"[axis], "mm": dist,
                                     "with": sorted(moving - {blocker}), "frees": sorted(n for n, c in changes.items()
                                                                                        if c["score"][1] > c["score"][0]),
                                     "gain": gain, "product_score": rep["product"]["final_score"],
-                                    "changes": changes, "checks": [c["text"] for c in notes if c["result"] != "ok"]})
+                                    "changes": changes, "checks": [c["text"] for c in said if c["result"] != "ok"]})
                     print(f"  found: {blocker} {'XYZ'[axis]} {dist:+} mm -> +{gain:.1f}", flush=True)
         if reasons and not any(r["move"] == blocker for r in results):
             refused.append({"part": blocker, "covers": sorted(targets), "why": "; ".join(dict.fromkeys(reasons)), "type": "move",

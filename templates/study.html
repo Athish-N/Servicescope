@@ -20,9 +20,13 @@
     <td class="n">{{ c.interval }}</td><td>{{ c.data }}</td>
     <td class="{{ 'good' if c.verdict == 'MET' else 'bad' if c.verdict == 'NOT MET' else 'mute' }}">{{ c.verdict }}</td></tr>{% endfor %}</table></div>
   <p class="mute" style="margin-top:8px">The targets for ranking, time and recall come from the project abstract. The smallest amounts of data are the team's own choice.</p></div>
+{% if lines or baselines %}<div class="card"><h2>More figures</h2>{% for l in lines %}<p>{{ l }}.</p>{% endfor %}
+  {% if baselines %}<div class="scroll"><table><tr><th>Method</th><th class="n">Rank correlation with experts</th><th class="n">Mean time error</th><th>Note</th></tr>
+  {% for b in baselines %}<tr><td>{{ b.label }}</td><td class="n">{{ "-" if b.rho is none else "%.2f"|format(b.rho) }}</td><td class="n">{{ "-" if b.time_error_pct is none else "%.0f%%"|format(b.time_error_pct) }}</td><td class="mute">{{ b.note }}</td></tr>{% endfor %}</table></div>{% endif %}</div>{% endif %}
 <div class="card"><details><summary><b>Files and fingerprints</b></summary><div class="scroll"><table>
   <tr><td>Program</td><td><code>{{ d.code_sha256 }}</code>{% if d.git_commit %}<br><span class="mute">git {{ d.git_commit }}</span>{% endif %}</td></tr>
   <tr><td>Rules {{ d.rule_version }}</td><td><code>{{ d.rules_sha256 }}</code></td></tr>
+  {% for n, m in d.get("models", {}).items() %}<tr><td>Learned: {{ n }}</td><td><code>{{ m.sha256 }}</code></td></tr>{% endfor %}
   {% for v, x in d.versions.items() %}<tr><td>{{ v }}: {{ x.step_file }}</td><td><code>{{ x.step_sha256 }}</code></td></tr>
   <tr><td>{{ v }}: parts list</td><td><code>{{ x.bom_sha256 }}</code></td></tr>{% endfor %}
   <tr><td>Predictions</td><td><code>{{ d.digest }}</code></td></tr></table></div>

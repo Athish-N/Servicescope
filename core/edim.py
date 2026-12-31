@@ -118,6 +118,41 @@ def remarks(outsides):
     return out
 
 
+def by_table(n, table):
+    """(seconds, []) for the counted tasks by another table, or (None, [tasks without a value]). Never mixes two tables."""
+    missing = [TASKS[k] for k, c in n.items() if c and k not in table]
+    return (None, missing) if missing else (round(sum(c * table[k]["s"] for k, c in n.items() if c), 2), [])
+
+
+def spread(rows, rules, unmeasured, unknown_weight):
+    """(lowest, highest) seconds: every time off by its share in the same direction, and what the CAD file does not tell."""
+    T, R = rules["times"], rules["repair_time"].get("range") or {"published": 0, "assumed": 0}
+    low = high = 0.0
+    for r in rows:
+        share = R["assumed" if r["source"].startswith("Team assumption") else "published"]
+        least = most = r["total_s"]
+        if r["task"] == "screw_long":                        # an unknown length was taken as long
+            least -= unmeasured * max(0, T["screw_long"]["s"] - T["screw_short"]["s"])
+        if r["task"] == "turn" and unknown_weight:           # one hand or two
+            most += r["count"] * max(0, T["turn_heavy"]["s"] - T["turn"]["s"])
+        low, high = low + least * (1 - share), high + most * (1 + share)
+    return round(low, 2), round(high, 2)
+
+
+def bundles(steps, info):
+    """How parts that come out together were counted, in words. The same rules as in estimate() and the score."""
+    out = []
+    for s in steps:
+        if s.get("module"):
+            out.append(f"a module of {len(s['module'])} parts is taken out in one lift and counts as one part ({s['part']}); then only what "
+                       "holds this component inside it is counted. Its other parts and the walk to the bench are not")
+        elif s.get("unit"):
+            n = 1 + sum(info[x]["category"] != "fastener" for x in s["unit"])
+            more = len(s["unit"]) - 3
+            out.append(f"{s['part']} and {', '.join(s['unit'][:3])}{f' and {more} more' if more > 0 else ''} come out in one step; separating them is counted as taking {n} parts away")
+    return list(dict.fromkeys(out))
+
+
 def estimate(steps, info, rules, adj, room=None, mass=None):
     """dict(removal_s, reassembly_s, reassembly_note, rows, warnings, turns). mass: kg, or a range (from, to)."""
     n = dict.fromkeys(TASKS, 0)
@@ -140,6 +175,10 @@ def estimate(steps, info, rules, adj, room=None, mass=None):
             n["remove"] += 1 + sum(info[x]["category"] != "fastener" for x in s.get("unit", []))
             continue
         tool, kind = tool_name(rules, bom), bom.get("fastener_type") or "screw"
+        if kind == "plug":                                   # stays on its wires: nothing to put aside
+            n["position"] += 1
+            n["plug"] += 1
+            continue
         if not by_hand(tool) and tool != in_hand:
             n["tool_change"] += 1
             in_hand = tool
@@ -177,7 +216,17 @@ def estimate(steps, info, rules, adj, room=None, mass=None):
              "source": T[k]["source"]} for k, c in n.items() if c]
     outside["guessed"] = [r["what"] for r in rows if r["source"].startswith("Team assumption")]
     total = round(sum(r["total_s"] for r in rows), 2)
-    factor = rules["repair_time"]["reassembly_factor"]
-    return {"removal_s": total, "reassembly_s": round(total * factor, 2),
-            "reassembly_note": f"not calibrated: taken as {factor:g} x the removal time, not part of the score",
-            "rows": rows, "outside": outside, "warnings": remarks([outside]), "turns": n["turn"] + n["turn_heavy"]}
+    factor, table = rules["repair_time"]["reassembly_factor"], rules.get("reassembly_times") or {}
+    back, missing = by_table(n, table) if table else (None, [])
+    note = "from the table reassembly_times in rules.yaml, not part of the score"
+    if back is None:
+        back = round(total * factor, 2)
+        note = f"not calibrated: taken as {factor:g} x the removal time, not part of the score"
+        if missing:
+            note += f"; the reassembly table has no value for: {', '.join(missing)}"
+    other, second = rules.get("second_times") or {}, None
+    if other.get("times"):
+        s, gap = by_table(n, other["times"])
+        second = {"name": other["name"], "removal_s": s, "missing": gap}
+    low_s, high_s = spread(rows, rules, len(unmeasured), low < ONE_HAND_KG and high is not None and high >= ONE_HAND_KG)
+    return {"removal_s": total, "low_s": low_s, "high_s": high_s, "reassembly_s": back, "reassembly_note": note, "second": second, "rows": rows, "outside": outside, "warnings": remarks([outside]), "turns": n["turn"] + n["turn_heavy"]}

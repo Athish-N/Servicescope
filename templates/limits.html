@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block side %}<span class="mute">Limits</span>{% endblock %}
+{% block body %}
+<div class="card"><h2>What is proven</h2>
+  <p>Nothing has been validated by trial yet: no expert, stopwatch or real repair has been used.</p>
+  <div class="scroll"><table><tr><th style="min-width:210px">Result</th><th style="min-width:150px">State</th><th>What that means</th></tr>
+  {% for what, state, why in states %}<tr><td>{{ what }}</td><td class="{{ 'fair' if state == 'Implemented' else '' }}">{{ state }}</td><td>{{ why }}</td></tr>{% endfor %}</table></div>
+  <p class="mute" style="margin-top:8px">Implemented: the program does it and tests cover it. Checked on geometry: compared with CAD models whose answer is known. Validated by trial: compared with people or a stopwatch.</p></div>
+<div class="card"><h2>When the score is wrong</h2><ul>
+  <li>Screws missing in the CAD file: the score is too high. Empty screw holes and parts that nothing holds are named.</li>
+  <li>Halves of a housing joined into one solid: the parts inside get no score. The housing is named.</li>
+  <li>Battery drawn without plug or cable: unplugging is missing in the steps, the time and the safety check.</li>
+  <li>Part of the wrong type, most likely without a parts list. Check the battery first.</li>
+  <li>Rubber and springs count as rigid. Cables bend freely and never block.</li>
+  <li>Details under about 0.3 mm can be missed.</li></ul></div>
+<div class="card"><h2>What it does not know</h2><ul>
+  <li>Strength, temperature, electrical safety and cost. An engineer has to confirm these for every change.</li>
+  <li>Force: how hard a plug, a snap fit or glue holds.</li>
+  <li>Wear, corrosion, stripped screws, and the skill of the person.</li>
+  <li>How long reassembly takes: it is taken as equal to removal and is not scored.</li></ul></div>
+<div class="card"><h2>Files</h2><p>STEP assemblies with {{ limits.min_parts }} to {{ limits.max_parts }} separate parts. The largest one tested has 1,414. STL files and a product merged into one solid do not work.</p></div>
+{% endblock %}

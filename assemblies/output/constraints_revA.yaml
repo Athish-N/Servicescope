@@ -1,0 +1,14 @@
+# Constraints of the test appliance, revision A. Written by assemblies/generate_assembly.py
+# Only what the design itself says. Left out because nobody has decided it yet:
+#   min_screws, snap_fit and opening of every part, the longest length of BATTERY_WIRES (about 33 mm as drawn),
+#   the two ends of HARNESS (it is drawn without connections), and keep-out zones.
+parts:
+  PCB:
+    position: movable              # revisions A and B differ in exactly this
+    mounts: [STANDOFF_1, STANDOFF_2, STANDOFF_3, STANDOFF_4]
+thermal:
+  - {parts: [THERMAL_PAD, PCB]}
+ports:                             # the two parts used from outside; both sit at the +X wall
+  - {part: USB_PORT, side: "+X"}
+  - {part: SWITCH, side: "+X"}
+complete: [thermal, ports]

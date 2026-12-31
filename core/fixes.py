@@ -19,10 +19,11 @@ import numpy as np
 import trimesh
 
 from core import constraints as C
+from core import checks as K
 from core import design
 from core.edim import tool_name
 from core.loader import Part
-from core.removal import AXES
+from core.removal import AXES, is_plug
 
 TITLES = {"move": "Move a part with its mounts", "fewer_screws": "Fewer screws", "one_screw_type": "One screw type",
           "snap_fit": "Snap fit instead of screws", "access_hatch": "Access hatch", "removal_direction": "Other way out"}
@@ -41,8 +42,28 @@ def verdict(checks):
     return VERDICTS[1] if "change" in found else VERDICTS[0]
 
 
-def note(check, result, text):
-    return {"check": check, "result": result, "text": text}
+note = K.note
+
+
+def room(rep):
+    """{screw: (shaft, hand)} from the clearance check that belongs to a report."""
+    return rep.get("screw_room", {})
+
+
+def deeper(state, new, rep, kind, part, ops, checks):
+    """Thread, wall, driver, putting it back, and what an engineer has to answer."""
+    now, R = {p.name: p for p in new}, state.rules["fixes"]
+    moved = {n for o in ops if o["op"] == "shift" for n in o["parts"]}
+    fresh = {o["name"] for o in ops if o["op"] == "add"} | {o["part"] for o in ops if o["op"] == "widen"}
+    way = {s["part"]: s["direction"] for p in rep["removal_plans"].values() if p["ok"] for s in p["steps"]}
+    screws = sorted(n for n in moved | fresh if n in now and now[n].bom.get("fastener_type") == "screw")
+    rest = [(now[m], now[h]) for m in sorted(moved) if now[m].category != "fastener"
+            for h in sorted(state.G.neighbors(m)) if h in now and h not in moved and now[h].category == "structure"]
+    extra = [tuple(o["wall"]) for o in ops if o.get("wall")]
+    from core.scoring import _is_glue
+    done = [c["check"] for c in checks if c["result"] == "ok" and c["check"] in K.TOPICS]
+    return [K.thread(screws, state.by_name, now, way, R), K.wall(rest, R, extra), K.driver(room(state.rep), room(rep)),
+            K.reassembly(new, rep["removal_plans"], _is_glue), K.engineer(state.cons, kind, part, done)]
 
 
 # ------------------------------------------------------------------ making a change
@@ -154,6 +175,10 @@ def finish(state, new, rep, kind, part, ops, checks, change_list, compared, **mo
               note("safety", "ok", f"safety {safety[0]} before, {safety[1]} after" if safety[1] else "no safety rule applies"), *checks]
     if unsure:
         checks.append(note("parts", "unknown", f"{len(unsure)} parts are not identified with certainty, for example {unsure[0]}"))
+    checks += deeper(state, new, rep, kind, part, ops, checks)
+    bad = next((c for c in checks if c["result"] == "fail"), None)
+    if bad:
+        return None, bad["text"]
     steps = lambda r: r["metrics"].get("n_steps")
     hit = part if part in now else max(seconds, key=lambda n: w[n] * (seconds[n][0] - seconds[n][1]))
     return {"type": kind, "part": part, "ops": ops, "verdict": verdict(checks), "checks": checks, "change_list": change_list,
@@ -393,6 +418,8 @@ class Finder:
         out = [target, *inner]
         for n in list(out):
             for f in s.locking.get(n, []):
+                if is_plug(by[f]):
+                    continue                           # pulled inside the housing: the plan made again says when
                 if self.way.get(f) != d:
                     return None, f"{f} comes out at {self.way.get(f, 'an unknown side')}, so an opening on another side does not free it"
                 out.append(f)
@@ -468,7 +495,8 @@ class Finder:
         high, play = top + sg * plate, R["lid_play_mm"]
         bores = [cyl(at, dia / 2, low, high) for at in spots]
         lid, names = self.free("HATCH", 1), [self.free("HATCH_SCREW", i) for i in (1, 2)]
-        ops = [{"op": "cut", "part": wall, "solids": [block(lo, hi, low - sg, top + sg)]},
+        left = head_r + 1 - dia / 2                    # material between the screw hole and the opening
+        ops = [{"op": "cut", "part": wall, "solids": [block(lo, hi, low - sg, top + sg)], "wall": [f"{wall} between the opening and its screws", round(left, 2)]},
                {"op": "cut", "part": wall, "solids": [cyl(at, dia / 2, low - sg, top + sg) for at in spots]},
                {"op": "add", "name": lid, "solids": [block(a, b, top, high), block(lo + play, hi - play, low, top)], "without": bores,
                 "bom": {"category": "structure", "material": s.by_name[wall].bom.get("material") or "", "description": "Hatch"}}]
@@ -482,6 +510,14 @@ class Finder:
         more = sg * (high + sg * head_h) - whole
         if more > 0.05:
             checks.append(note("size", "change", f"the product gets {more:.1f} mm deeper at {d}" + (": longer feet are needed" if d == "-Z" else "")))
+        plugs = [f for f in s.locking.get(target, []) if is_plug(s.by_name[f])]
+        if plugs:
+            checks.append(note("cables", "unknown", f"{', '.join(plugs)} and its wires have to pass through the opening as well"))
+        elif target not in s.connected:
+            checks.append(note("cables", "unknown", f"the CAD file does not show how {target} is connected, so it is not known whether it "
+                                                    "can be unplugged through the opening"))
+        else:
+            checks.append(note("cables", "unknown", f"no plug is drawn for {target}: check that it can be unplugged through the opening"))
         near = [f for f in s.G.neighbors(wall) if s.by_name[f].category == "fastener"
                 and all(s.by_name[f].bounds[1][i] > lo[i] - 1 and s.by_name[f].bounds[0][i] < hi[i] + 1 for i in flat)]
         if near:

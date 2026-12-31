@@ -28,7 +28,8 @@ import yaml
 from core.clearance import for_component
 from core.compare import label
 from core.design import LEVELS, locked_by_row, repair_rates
-from core.edim import TASKS, by_hand, estimate, part_info, tool_name, weight_range
+from core import access
+from core.edim import TASKS, bundles, by_hand, estimate, glue_joints, part_info, tool_name, weight_range
 from core.standards import NOTE, view
 
 CRITERIA = ["access", "step_count", "fastener_complexity", "replaceability",
@@ -41,9 +42,9 @@ NEEDED = ("criteria_weights", "access.per_obstructing_part", "step_count.full_sc
           "replaceability.per_adhesive_on_part", "times", "repair_time.target_max_min", "repair_time.reassembly_factor",
           "repair_time.min_service_records", "repair_time.many_steps", "ergonomics.penalty_per_mm_depth",
           "ergonomics.deep_reach_flag_mm", "modularity.per_extra_interface", "tools", "safety.gate.enabled",
-          "safety.gate.cap", "safety.rules", "bands", "confidence", "basis")
+          "safety.gate.cap", "safety.rules", "damage.product_cap", "repair_time.range.published", "repair_time.range.assumed", "bands", "confidence", "basis")
 NUMBERS = ("access", "step_count", "fastener_complexity", "replaceability", "repair_time", "ergonomics", "modularity",
-           "clearance", "confidence")
+           "clearance", "confidence", "damage")
 
 
 def check_rules(rules):
@@ -85,6 +86,18 @@ def check_rules(rules):
     for k, t in T.items():
         if not isinstance(t, dict) or not number(t.get("s")) or not str(t.get("source") or "").strip():
             raise ValueError(f"rules.yaml: times.{k} needs s (seconds, 0 or more) and a source")
+    for title, table in (("reassembly_times", rules.get("reassembly_times")), ("second_times", (rules.get("second_times") or {}).get("times"))):
+        for k, t in (table or {}).items():
+            if k not in TASKS:
+                raise ValueError(f"rules.yaml: {title}.{k} is not a known task. Known are: {', '.join(TASKS)}")
+            if not isinstance(t, dict) or not number(t.get("s")) or not t["s"] or not str(t.get("source") or "").strip():
+                raise ValueError(f"rules.yaml: {title}.{k} needs s (seconds, more than 0) and a source")
+    if (rules.get("second_times") or {}).get("times") and not str(rules["second_times"].get("name") or "").strip():
+        raise ValueError("rules.yaml: second_times needs a name")
+    if any(x >= 1 for x in rules["repair_time"]["range"].values()):
+        raise ValueError("rules.yaml: the shares under repair_time.range must be from 0 to below 1")
+    if rules["damage"]["product_cap"] > 100:
+        raise ValueError("rules.yaml: damage.product_cap must be a number from 0 to 100")
     if not all(isinstance(b, dict) and b.get("path") and b.get("what") and b.get("basis") for b in rules["basis"] or [{}]):
         raise ValueError("rules.yaml: every line under basis needs path, what and basis")
     for path in ("step_count.full_scale_steps", "repair_time.target_max_min", "clearance.shaft_length_mm",
@@ -131,7 +144,11 @@ def basis(rules):
             at = at.get(key) if isinstance(at, dict) else None
         out.append({**b, "value": show(at)})
     return out + [{"path": f"times.{k}", "what": f"Time: {TASKS[k]}", "value": f"{t['s']:g} s", "basis": t["source"]}
-                  for k, t in rules["times"].items()]
+                  for k, t in rules["times"].items()] + [
+        {"path": f"{path}.{k}", "what": f"{title}: {TASKS[k]}", "value": f"{t['s']:g} s", "basis": t["source"]}
+        for path, title, table in (("reassembly_times", "Reassembly", rules.get("reassembly_times")),
+                                   ("second_times.times", (rules.get("second_times") or {}).get("name"), (rules.get("second_times") or {}).get("times")))
+        for k, t in (table or {}).items()]
 
 
 def _sha(path):
@@ -170,9 +187,12 @@ def check_safety(name, info, steps, rules):
         if material not in r.get("applies_to_material", [material]):
             continue
         if r["type"] == "energy_source_buried":
-            before = [s["part"] for s in steps[:-1] if cat(s["part"]) == "component"]
+            # once every plug of the battery that the CAD file shows is pulled, nothing is live any more
+            pulled = [i for i, s in enumerate(steps) if name in s.get("plug", [])]
+            live = steps[:max(pulled)] if pulled else steps
+            before = [s["part"] for s in live if s is not steps[-1] and cat(s["part"]) == "component"]
             # parts that come out in one piece with the battery, or in one module, move while it is live
-            joined = {n for s in steps for n in [*s.get("unit", []), *s.get("module", [])]}
+            joined = {n for s in live for n in [*s.get("unit", []), *s.get("module", [])]}
             joined = sorted(n for n in joined if n != name and n not in before and cat(n) == "component")
             if joined and not before:
                 violations.append({"id": r["id"], "name": r["name"],
@@ -217,7 +237,7 @@ def explain_failure(error):
 def not_analysed(plan):
     """A part without a removal sequence gets no score: 0 would claim the design is bad."""
     return {"status": "not_analysed", "reason": explain_failure(plan.get("error")),
-            "final_score": None, "weighted_score": None, "band": "Not analysed", "safety": None, "time": None, "standards": None,
+            "final_score": None, "weighted_score": None, "band": "Not analysed", "safety": None, "time": None, "bundles": [], "damage": None, "standards": None,
             "gate_triggered": False, "safety_violations": [], "criteria": {}, "steps": [],
             "metrics": {}, "recommendations": [], "justification": None}
 
@@ -242,7 +262,7 @@ def justify(name, final, weighted, crit, gate_hit, violations, cap):
 
 # ------------------------------------------------------------------ one component
 def score_component(name, plan, info, contacts, rules, opening, attached, service,
-                    clearance=None, time_fix=None, calibration=None, mass=None):
+                    clearance=None, time_fix=None, calibration=None, mass=None, access_fit=None):
     cat = lambda n: info[n]["category"]
     W = rules["criteria_weights"]
     if not plan["ok"]:
@@ -254,13 +274,14 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
         obstruct = [s["part"] for s in pre if cat(s["part"]) != "fastener"]
         obstruct += [n for n in units if cat(n) != "fastener" and n not in obstruct]
         obstruct_comp = [n for n in obstruct if cat(n) == "component"]
-        fasteners = [s["part"] for s in steps if cat(s["part"]) == "fastener"]
-        cables = [c for s in steps for c in s.get("unplug", [])]
+        plugs = [s["part"] for s in steps if cat(s["part"]) == "fastener" and info[s["part"]]["bom"].get("fastener_type") == "plug"]
+        fasteners = [s["part"] for s in steps if cat(s["part"]) == "fastener" and s["part"] not in plugs]
+        cables = [c for s in steps for c in s.get("unplug", [])] + plugs
         glued = lambda ns: sum(info[n]["bom"].get("fastener_type") == "adhesive" for n in ns)
         n_adh_self = glued(steps[-1]["with"])
         crit = {}
         buried = [{"fastener": s["part"], "covered_by": s["was_blocked_by"]}
-                  for s in steps if cat(s["part"]) == "fastener"
+                  for s in steps if s["part"] in fasteners
                   and len(s.get("was_blocked_by", [])) >= 2]
 
         # Each criterion measures something of its own; how much of everything there is counts once, in the time.
@@ -282,6 +303,7 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
 
         room = for_component(clearance, name) if clearance and "fasteners" in clearance else {}
         time = estimate(steps, info, rules, contacts["adj"], room, mass)
+        time["access"] = access.term(access.measure(name, steps, info, room, clearance, opening), access_fit)
 
         # 2. handling (key: step_count): what is neither a part taken off nor a fastener
         R = rules["step_count"]
@@ -331,9 +353,19 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
             corrected, source = float(time_fix[name]) * 60, "learned from timed repairs"
         elif calibration:
             corrected, source = removal * calibration["factor"], f"calibrated with {calibration['items_train']} timed parts"
+        margin = calibration["error_after"] if calibration and source.startswith("calibrated") else None
+        if access_fit and time["access"]["measured"] is not None and name not in (time_fix or {}):
+            corrected, margin = removal * access_fit["scale"] + time["access"]["s"], access_fit["error_access"]
+            source = f"with limited access, {time['access']['note']}"
         used = removal if corrected is None else corrected
+        # trials say how far the times are off; without them the range rests on assumptions
+        ends = [used * (1 - margin), used * (1 + margin)] if margin is not None else [
+            x * (used / removal if removal else 1) for x in (time["low_s"], time["high_s"])]
+        time["range_s"] = [round(max(0.0, x), 2) for x in ends]
+        time["range_note"] = ("the average error on parts left out of the trials" if margin is not None else
+                              "from assumed errors") + ", not a confidence interval"
         sc = _clamp(100 * (1 - used / 60 / R["target_max_min"]))
-        why = f"about {used:.0f} s to take it out"
+        why = f"{seconds(time['range_s'])} to take it out, middle {used:.0f} s"
         if corrected is not None:
             why += f" ({source}; standard times give {removal:.0f} s)"
         crit["repair_time"] = {"score": sc, "why": f"{why} (score hits 0 at {R['target_max_min'] * 60:g} s)",
@@ -404,7 +436,7 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
                           "why": ("; ".join(v["why"] for v in violations)
                                   if violations else "no safety rule broken"),
                           "formula": "0 if a safety rule is broken, otherwise 100"}
-        extra = {"estimated_repair_min": round(removal / 60, 2), "removal_s": removal, "scored_s": round(used, 2),
+        extra = {"estimated_repair_min": round(removal / 60, 2), "removal_s": removal, "scored_s": round(used, 2), "range_s": time["range_s"],
                  "reassembly_s": time["reassembly_s"], "time_warnings": time["warnings"], "reach_depth_mm": round(depth, 1),
                  "tools": sorted(tools), "obstructing_parts": obstruct,
                  "n_steps": len(steps), "n_fasteners": len(fasteners),
@@ -469,7 +501,7 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
     band = next(b["label"] for b in rules["bands"] if final >= b["min"])
     return {
         "status": "scored", "reason": None, "safety": "FAIL" if violations else "PASS" if safety_applies(name, info, rules) else None,
-        "time": time, "standards": view(steps, info, rules, contacts["adj"]),
+        "time": time, "bundles": bundles(steps, info), "damage": _damage(steps, info, contacts["adj"]), "standards": view(steps, info, rules, contacts["adj"]),
         "justification": justify(name, final, weighted, crit, gate_hit, violations, gate["cap"]),
         "final_score": round(final, 1), "weighted_score": round(weighted, 1),
         "band": band, "gate_triggered": gate_hit, "safety_violations": violations,
@@ -479,9 +511,9 @@ def score_component(name, plan, info, contacts, rules, opening, attached, servic
 
 # ------------------------------------------------------------------ whole assembly
 def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None,
-                   service=None, clearance=None, time_fix=None, calibration=None, mass=None):
+                   service=None, clearance=None, time_fix=None, calibration=None, mass=None, access_fit=None):
     """info: edim.part_info(parts), plans: removal.json['plans'], time_fix: learned minutes per component,
-    calibration: {factor, items_train}, mass: weight of the product in kg, or a range."""
+    calibration: {factor, items_train, error_after}, access_fit: see core/access.py, mass: weight of the product in kg, or a range."""
     check_rules(rules)
     adj, fastens = {}, {}
     for e in contacts_json["edges"]:
@@ -499,7 +531,7 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
     parts = {}
     for name, plan in plans.items():
         parts[name] = score_component(name, plan, info, contacts, rules, opening,
-                                      attached, service, clearance, time_fix, calibration, mass)
+                                      attached, service, clearance, time_fix, calibration, mass, access_fit)
         if safety_applies(name, info, rules) and not parts[name]["safety"]:
             parts[name]["safety"] = "NOT CHECKED"
         parts[name]["trace"] = {
@@ -523,6 +555,8 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
     def mean(names, value):
         tot = sum(cw[n] for n in names)
         return sum(cw[n] * value(ok[n]) for n in names) / tot if tot else sum(value(ok[n]) for n in names) / len(names)
+    # a criterion that gives every component the same score says nothing about which one is harder
+    same = [c for c in CRITERIA if len(ok) > 1 and len({p["criteria"][c]["score"] for p in ok.values()}) == 1]
     subsystems = {}
     for name in parts:
         subsystems.setdefault(subsystem_of(name, rules), []).append(name)
@@ -540,19 +574,32 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
 
     checked = {p["safety"] for p in parts.values()}
     safety = next((x for x in ("FAIL", "NOT CHECKED", "PASS") if x in checked), None)
-    product, band = None, "Not analysed"
+    product, band, capped = None, "Not analysed", None
     if ok and sum(cw[n] for n in ok) > 0:
         product = round(mean(list(ok), lambda p: p["final_score"]), 1)
         band = next(b["label"] for b in rules["bands"] if product >= b["min"])
         # the parts that are easy to analyse are also the easy ones to reach: an average of a few would flatter
         if len(ok) < rules["confidence"].get("min_coverage", 0.0) * len(parts):
             product, band = None, "Too few components analysed"
+    # an average hides it when the part that is repaired most cannot come out at all, or only by breaking something
+    stuck = {n: p["damage"] if p["status"] == "scored" else "no way out was found in the CAD file"
+             for n, p in parts.items() if p["repair"]["level"] == "often" and (p["damage"] or p["status"] != "scored")}
+    pads = sorted({x for n, p in parts.items() if p["repair"]["level"] == "often" and p["status"] == "scored"
+                   for _, x in glue_joints(p["steps"], info, contacts["adj"]) if not _is_glue(x, info[x])})
+    top = rules["damage"]["product_cap"]
+    if product is not None and stuck:
+        capped = {"cap": top, "from": product, "parts": stuck,
+                  "why": f"limited to {top:g} because a part that is repaired often does not come out undamaged: "
+                         + "; ".join(f"{n}: {why}" for n, why in stuck.items())}
+        product = min(product, float(top))
+        band = next(b["label"] for b in rules["bands"] if product >= b["min"])
     return {
         "meta": {**(meta or {}), "rule_version": rules["version"],
                  "generated": datetime.now(timezone.utc).isoformat(timespec="seconds")},
         "product": {"final_score": product, "band": band, "safety": safety,
-                    "calculation": _calculation(ok, cw, product),
-                    "scored": len(ok), "components": len(parts),
+                    "calculation": _calculation(ok, cw, product, capped), "capped": capped,
+            "damage_unknown": f"the parts list does not say whether {_few(pads)} can be peeled off undamaged" if pads else None,
+                    "scored": len(ok), "components": len(parts), "same_for_all": same,
                     "not_analysed": [n for n in parts if n not in ok],
                     "gate_triggered_on": [n for n, p in ok.items() if p["gate_triggered"]]},
         "subsystems": sub_report,
@@ -560,12 +607,31 @@ def score_assembly(info, plans, contacts_json, rules, fixed, attached, meta=None
     }
 
 
-def _calculation(ok, cw, product):
+def seconds(ends):
+    return f"{ends[0]:.0f} to {ends[1]:.0f} s"
+
+
+def _is_glue(name, part):
+    """Real glue, not a pad, tape, label or foot that may peel off: fastener_type adhesive is used for all of them."""
+    b = part["bom"]
+    return bool(re.search(r"\b(glued?|epoxy|cement(ed)?|bonded|potting|resin)\b", f"{name} {b.get('description', '')} {b.get('material', '')}".lower().replace("_", " ")))
+
+
+def _damage(steps, info, adj):
+    """What has to be broken to take the component out, or None."""
+    rivets = [s["part"] for s in steps if info[s["part"]]["category"] == "fastener" and info[s["part"]]["bom"].get("fastener_type") == "rivet"]
+    glued = [n for _, n in glue_joints(steps, info, adj) if _is_glue(n, info[n])]
+    out = [f"{word} must be broken ({_few(ns)})" for word, ns in (("rivets", rivets), ("glue", glued)) if ns]
+    return " and ".join(out) or None
+
+
+def _calculation(ok, cw, product, capped=None):
     """The product score written out, or None when it is too long to read."""
     if product is None or len(ok) > 12:
         return None
     times = lambda n: f"{cw[n]:g} x {ok[n]['final_score']:g}" if cw[n] != 1 else f"{ok[n]['final_score']:g}"
-    return f"({' + '.join(times(n) for n in ok)}) / {sum(cw[n] for n in ok):g} = {product}"
+    return f"({' + '.join(times(n) for n in ok)}) / {sum(cw[n] for n in ok):g} = {capped['from'] if capped else product}" + (
+        f", capped at {capped['cap']:g}" if capped else "")
 
 
 def rate_confidence(rep, rules, preflight_warnings, unsure, n_parts, notes, no_fasteners=False, info=()):
@@ -580,7 +646,7 @@ def rate_confidence(rep, rules, preflight_warnings, unsure, n_parts, notes, no_f
     reasons = []
     if P["not_analysed"]:
         reasons.append(f"{len(P['not_analysed'])} of {P['components']} components could not be "
-                       f"analysed and are left out of the score: {_names(P['not_analysed'])}")
+                       f"analysed and are left out of the score: {_few(P['not_analysed'], 6)}")
     if unsure:
         reasons.append(f"the type of {len(unsure)} of {n_parts} parts is a guess nobody has confirmed")
     reasons += list(preflight_warnings) + list(notes)
@@ -598,12 +664,29 @@ def _score(x):
     return "n/a" if x is None else f"{x:.1f}"
 
 
+def second_table(x):
+    return (f"{x['name']} table: {x['removal_s']:.0f} s, for comparison, not scored" if x["removal_s"] is not None
+            else f"{x['name']} table: no value for {', '.join(x['missing'])}")
+
+
+def access_text(a):
+    if a["measured"] is None:
+        return a["note"]
+    return ", ".join(f"{v:g} {access.FEATURES[k]}" for k, v in a["measured"].items()) + f". Adds {a['s']:g} s ({a['note']})"
+
+
 def print_report(rep):
     p = rep["product"]
     print(f"\nPRODUCT SERVICEABILITY SCORE: {_score(p['final_score'])} / 100  ({p['band']}), "
           f"from {p['scored']} of {p['components']} components")
     if p.get("calculation"):
         print(f"  {p['calculation']}")
+    if p["final_score"] is None and p.get("why"):
+        print(f"  Why: {p['why']}")
+    if p.get("capped"):
+        print(f"  Product score {p['capped']['why']}")
+    if p.get("damage_unknown"):
+        print(f"  Not known: {p['damage_unknown']}")
     if p["gate_triggered_on"]:
         print(f"  Safety gate triggered on: {', '.join(p['gate_triggered_on'])}")
     if p["safety"]:
@@ -623,7 +706,7 @@ def print_report(rep):
             continue
         m = d["metrics"]
         print(f"\n{n}: {d['final_score']} / 100 ({d['band']}), {m['n_steps']} steps, "
-              f"about {m['scored_s']:.0f} s to take out"
+              f"{seconds(m['range_s'])} to take out"
               + (f", safety {d['safety']}" if d["safety"] else ""))
         print(f"  {d['justification']['summary']}")
         print(f"  Repaired {d['repair']['level']} ({d['repair']['why']}): counts {d['repair']['weight']:g} x in the product score")
@@ -634,6 +717,12 @@ def print_report(rep):
         t = d["time"]
         print("  Removal time: " + " + ".join(f"{r['count']} x {r['each_s']:g} ({r['what']})" for r in t["rows"])
               + f" = {t['removal_s']:.1f} s")
+        print(f"  Range {seconds(t['range_s'])}: {t['range_note']}")
+        if t["second"]:
+            print(f"  {second_table(t['second'])}")
+        print(f"  Access: {access_text(t['access'])}")
+        for x in d["bundles"]:
+            print(f"  Bundle: {x}")
         print(f"  Reassembly about {t['reassembly_s']:.0f} s ({t['reassembly_note']})")
         if m["recorded_min"]:
             print(f"  Service records: {m['recorded_min']:g} min, median of {m['n_records']} whole repairs, not scored")
@@ -641,6 +730,14 @@ def print_report(rep):
         print("  EU 2023/1669 view: " + "; ".join(f"{k} {x[k]['points']}/5, {x[k]['why']}" for k in ("depth", "fasteners", "tools")))
         for r in d["recommendations"]:
             print(f"  Improve: {r}")
+    if rep.get("flexible"):
+        print("\nPARTS THAT ARE NOT RIGID")
+        for x in rep["flexible"]:
+            print(f"  {x[:1].upper()}{x[1:]}")
+    if rep.get("bundles"):
+        print("\nHOW BUNDLES ARE COUNTED")
+        for x in rep["bundles"]:
+            print(f"  {x[:1].upper()}{x[1:]}")
     x = rep.get("sensitivity")
     if x:
         print(f"\nSENSITIVITY ({x['cases']} cases): {x['what']}")

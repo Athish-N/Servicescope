@@ -49,7 +49,14 @@ times:                              # seconds per task; removal only. How they a
   glue:         {s: 30.0, source: "Team assumption: no published value found. Old rule value of 0.5 min"}
   tilt:         {s: 1.8, source: "Team assumption: no published value found. Taken like turning the product"}
 
+reassembly_times: {}                # seconds per task for putting it back, same names as under times, each with s and source.
+                                    # Empty: the values of JRC107773 are not here yet, reassembly_factor is used instead
+second_times:                       # a second table to compare with, never scored; same names as under times
+  name: DaRT
+  times: {}                         # empty until the team supplies the values
+
 repair_time:
+  range: {published: 0.2, assumed: 0.5}   # how far a time may be off, up and down, until trials exist
   target_max_min: 3                 # score reaches 0 at this removal time
   reassembly_factor: 1.0            # reassembly = this x removal; shown only, never scored
   min_service_records: 3            # real repair times are shown from this many records on
@@ -107,6 +114,9 @@ clearance:                          # tool and hand room around every screw (cor
     per_shaft_tight: 3
     per_hand_blocked: 5
 
+damage:
+  product_cap: 49                   # highest product score when a part that is repaired often cannot come out undamaged
+
 subsystems:                         # words in a part name -> subsystem for the roll-up
   power: [BATTERY, CELL, PSU, TRANSFORMER]
   electronics: [PCB, BOARD, MODULE]
@@ -144,6 +154,8 @@ fixes:                               # sizes used for suggested changes, see cor
   wall_max_mm: 10
   head_width_per_dia: 1.9            # screw head compared with the thread
   head_height_per_dia: 0.8
+  thread_per_dia: 1                  # least length of thread, compared with its diameter
+  wall_min_mm: 1.2                   # least thickness of a wall that carries something
 
 bands:                              # label by score
   - {min: 75, label: "Good"}
@@ -164,6 +176,8 @@ basis:                              # where every number above comes from; shown
   - {path: fastener_complexity, what: "Difficulty of fasteners and tools", basis: "Team assumption; that the hardest one counts follows Regulation (EU) 2023/1669, Annex IV point 5"}
   - {path: replaceability, what: "Points per other component disturbed, per glued item", basis: "Team assumption; a component counts at least as much as a cover"}
   - {path: repair_time.target_max_min, what: "Removal time at which the score is 0 (minutes)", basis: "Team assumption"}
+  - {path: repair_time.range, what: "Range around every time, published and assumed", basis: "Team assumption: 0.2 is the project's own target for the error, 0.5 is the step of the sensitivity check. Not a confidence interval"}
+  - {path: damage, what: "Highest product score when an often repaired part cannot come out undamaged", basis: "Team assumption: just below Fair"}
   - {path: repair_time.reassembly_factor, what: "Reassembly compared with removal", basis: "Team assumption, not calibrated, not scored"}
   - {path: repair_time.min_service_records, what: "Service records needed to show a real time", basis: "Team assumption"}
   - {path: repair_time.many_steps, what: "Steps from which a remark is made", basis: "Team assumption, not scored"}

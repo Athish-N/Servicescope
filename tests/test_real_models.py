@@ -10,10 +10,10 @@ from core.pipeline import run_pipeline
 MODELS = {                      # file: (parts list, parts after bought-in units are joined, components, components with a score, product score, confidence)
     "BrainCraft.step": (None, 109, 7, 7, 74.8, "Low"),
     "Dump/fan_unit.step": ("Dump/fan_unit_bom.csv", 28, None, None, 87.9, None),
-    "Dump/air_purifier.step": ("Dump/air_purifier_bom.csv", 33, None, None, 61.2, None),
+    "Dump/air_purifier.step": ("Dump/air_purifier_bom.csv", 33, 9, 7, 49, None),        # 61.2 until sealed batteries were found, see test_files.py
     "Dump/complex/fw13.stp": (None, 107, 82, 82, 84.5, "Low"),
     "Dump/complex/so101.step": (None, 103, 7, 3, None, "Low"),
-    "Dump/complex/biped.step": (None, 333, 124, 43, None, "Low"),
+    "Dump/complex/biped.step": (None, 333, 112, 33, None, "Low"),        # 124 and 43 while 12 belt tensioner rollers counted as cables
     "Dump/complex/trident_assembly.step": (None, 1391, 95, 92, 46.6, "Low"),
 }
 

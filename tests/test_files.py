@@ -25,8 +25,8 @@ def test_hand_derived_blockers(analysed, rev):
 
 def test_moving_the_pcb_improves_the_battery(analysed):
     a, b = (comps(analysed(*REV[r])[0])["BATTERY"] for r in "AB")
-    assert (a["steps"], b["steps"]) == (16, 11)
-    assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(80.3)
+    assert (a["steps"], b["steps"]) == (17, 12)
+    assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(78.3)
 
 
 def test_bad_tool_access_is_found_and_costs_points(analysed):
@@ -53,10 +53,15 @@ def test_fan_unit_scores_the_same_with_and_without_its_bom(analysed):
 
 
 @needs_samples
-def test_air_purifier_is_fully_analysed(analysed):
+def test_air_purifier_batteries_are_sealed_in_their_bracket(analysed):
+    """BRACKET is one solid block with two closed cavities (sections at seven heights show no opening). Until 31 December 2026
+    the batteries were scored as if they could be separated from it by hand: 9 of 9 components, product 61.2."""
     s, _ = analysed("Dump/air_purifier.step", "Dump/air_purifier_bom.csv")
-    assert s["product"]["scored"] == s["product"]["components"] == 9
-    assert comps(s)["BATTERY_1"]["gate"]
+    p, c = s["product"], comps(s)
+    assert (p["scored"], p["components"], p["final_score"], p["safety"]) == (7, 9, 49, "NOT CHECKED")
+    for n in ("BATTERY_1", "BATTERY_2"):
+        assert c[n]["status"] == "not_analysed" and "BRACKET" in c[n]["reason"]
+    assert all(c[n]["status"] == "scored" for n in c if not n.startswith("BATTERY")) and "BATTERY_1" in p["capped"]["why"]
 
 
 def test_every_score_is_explained_by_its_points(analysed):

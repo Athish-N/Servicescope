@@ -17,3 +17,4 @@ reportlab==5.0.0         # PDF report
 anthropic==2.25.0         # AI identification of unclear parts
 matplotlib==3.11.1        # core/contacts.py --plot
 pytest==9.2.0            # tests
+psutil==7.2.2

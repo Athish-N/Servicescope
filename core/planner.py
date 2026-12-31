@@ -51,7 +51,8 @@ class Planner:
 
     def _blockers(self, table, name, d):
         """Blockers after mapping attached parts to their host. None = the way is shut for good."""
-        out = {self.host.get(q, q) for q in table[name][d]} - self.cables - {name}     # nor a label on a cable
+        # a cable bends aside, also one that belongs to a part; so does a label on a cable
+        out = {self.host.get(q, q) for q in table[name][d] if q not in self.cables} - self.cables - {name}
         return None if any(q in self.fixed or q not in self.matrix for q in out) else out
 
     def _solve(self):
@@ -176,8 +177,8 @@ class Planner:
             base, inner = self._open_module(target, self.choice[target][3])
         if len(self.choice[target][3]) > MAX_UNIT and not inner:
             mates = [m for m in self.choice[target][3] if m != target]
-            return fail(f"{target} and {len(mates)} other parts hold each other in place ({', '.join(mates[:3])} ...). "
-                        "If one of them is a cable, mark it as a cable in the part list")
+            return {**fail(f"{target} and {len(mates)} other parts hold each other in place ({', '.join(mates[:3])} ...). "
+                           "If one of them is a cable, mark it as a cable in the part list"), "group": sorted(mates)}
         steps, done, todo, loose = [], set(), [(target, False)], {target}
         while todo:                                        # depth first: fasteners, then covering parts
             n, opened = todo.pop()

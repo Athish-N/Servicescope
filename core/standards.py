@@ -26,6 +26,9 @@ def view(steps, info, rules, adj):
         if info[s["part"]]["category"] != "fastener":
             depth += 1 + sum(info[x]["category"] != "fastener" for x in s.get("unit", []))
             continue
+        if bom.get("fastener_type") == "plug":
+            depth += 1
+            continue
         tool = tool_name(rules, bom)
         if by_hand(tool):
             continue
@@ -38,7 +41,7 @@ def view(steps, info, rules, adj):
             special.add(tool)
     if glue_joints(steps, info, adj):
         once.add("glue")
-    any_fastener = any(info[s["part"]]["category"] == "fastener" for s in steps)
+    any_fastener = any(info[s["part"]]["category"] == "fastener" and info[s["part"]]["bom"].get("fastener_type") != "plug" for s in steps)
     return {
         "depth": {"points": depth_points(depth), "steps": depth, "why": f"{depth} step{'s' * (depth != 1)} (part taken off or tool changed)"},
         "fasteners": {"points": 1 if once else 5,

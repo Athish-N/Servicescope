@@ -24,20 +24,21 @@ from pathlib import Path
 
 import yaml
 
-from core import ai_classify, memory
+from core import access, ai_classify, memory, soft, unfamiliar
 from core.clearance import evaluate_clearance, part_data, print_report as print_clearance
-from core.classify import facts_of, features, name_rule, nearest_metric, settle_on_boards
+from core.classify import facts_of, features, name_rule, nearest_metric, settle_on_boards, settle_plugs
 from core.contacts import build_contact_graph, contact_pairs, graph_to_dict
 from core.design import LEVELS, has_word
 from core.loader import clean_row, load_assembly, names_battery
 from core.preflight import preflight, print_result
 from core.recognise import recognise
-from core.removal import build_blocking_matrix, find_attached, find_locking, find_loose, find_plugged, pick_base, plan_all, soldered_to, stays_with
+from core.removal import build_blocking_matrix, connected, find_attached, find_locking, find_loose, find_plugged, pick_base, plan_all, soldered_to, stays_with
 from core.edim import part_info, remarks, weight_range
-from core.scoring import (_read_service, _score, _sha, basis, check_rules, print_report as print_score, rate_confidence,
+from core.compare import label
+from core.scoring import (subsystem_of, _read_service, _score, _sha, basis, check_rules, print_report as print_score, rate_confidence,
                           score_assembly)
 from core.sensitivity import report as sensitivity
-from core.study import code_sha
+from core.study import code_sha, model_hashes
 from core.timemodel import apply_model, usable, usable_factor
 from core.units import join_listed, join_units
 from core.viewer import build_data, build_html
@@ -58,6 +59,22 @@ RULES = ROOT / "rules" / "rules.yaml"
 LIMITS = ROOT / "rules" / "limits.yaml"
 TIME_MODEL = ROOT / "models" / "time_model.pkl"      # exists only after core.timemodel train
 TIME_FACTOR = ROOT / "models" / "time_factor.json"    # exists only after core.timemodel calibrate
+
+
+def trial_fits():
+    """What was learned from stopwatch trials: (factor for all times, why not), (seconds of limited access, why not)."""
+    read = lambda p: json.loads(p.read_text(encoding="utf-8"))
+    return _proven(TIME_FACTOR, read, usable_factor), _proven(access.FILE, read, access.usable)
+
+
+def bundle_notes(units, carried):
+    """How bought-in units and glued-on parts are counted. units: {name: pieces}, carried: {host: number of parts on it}."""
+    out = []
+    if units:
+        out.append(f"counted as one part each and never opened: {_some([f'{n} ({k} pieces)' for n, k in units.items()])}")
+    if carried:
+        out.append(f"{sum(carried.values())} glued, soldered or pressed parts leave with the part they sit on and are not counted on their own")
+    return out
 
 
 def _proven(path, read, check):
@@ -98,8 +115,8 @@ def _tick(timing, name, t0):
 
 
 def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, progress=None, tol=0.1,
-            learned=None):
-    """learned: file with the user's earlier answers (core/memory.py), or None to ignore them."""
+            learned=None, hide_names=None):
+    """hide_names: True = identify without reading any name (core/identify.py). learned: file with the user's earlier answers (core/memory.py), or None to ignore them."""
     progress = progress or _noop
     step_path, out = Path(step_path), Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -127,7 +144,7 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
     t0 = _tick(timing, "load", t0)
 
     progress("classify", 15, "Identifying the parts")
-    hide_names = _names_useless(parts)
+    hide_names = _names_useless(parts) if hide_names is None else hide_names
     if not bom_path and not hide_names:
         parts, units = join_units(parts)
         if units:
@@ -183,6 +200,7 @@ def prepare(step_path, out_dir, bom_path=None, use_ai=False, ai_response=None, p
         if n:
             report["bom_notes"].append(f"{n} parts were recognised from your earlier corrections")
     settle_on_boards(rows, touch)
+    settle_plugs(rows, touch)
     for p, r in zip(parts, rows):
         p.bom = r
     bom_file = f"{step_path.stem}_bom.csv"
@@ -317,11 +335,11 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     progress("scoring", 80, "Scoring")
     info, mass = part_info(parts), weight_range(parts)
     meta = {"step_file": step_path.name, "step_sha256": _sha(step_path), "bom_file": prep.bom_file,
-            "code_sha256": code_sha(), "rules_file": Path(rules_path).name, "rules_sha256": _sha(rules_path)}
+            "code_sha256": code_sha(), "rules_file": Path(rules_path).name, "rules_sha256": _sha(rules_path), "models_sha256": model_hashes()}
     service = _read_service(service_path)
-    factor, no_factor = _proven(TIME_FACTOR, lambda p: json.loads(p.read_text(encoding="utf-8")), usable_factor)
+    (factor, no_factor), (fit, no_fit) = trial_fits()
     score = lambda time_fix=None: score_assembly(info, plans, contacts_json, rules, sorted(fixed_set), attached,
-                                                 meta, service, clearance, time_fix, factor, mass)
+                                                 meta, service, clearance, time_fix, factor, mass, fit)
     rep = score()
     assumed = list(prep.notes)                         # a copy: the file can be analysed again after edits
     battery = [r["instance"] for r in prep.rows if r["category"] == "component" and r.get("material") == "Li-ion"
@@ -342,6 +360,27 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
         assumed.append(f"{seat} was chosen as the base that stays in place, so it has no score of its own")
     if not rules["safety"]["gate"]["enabled"]:
         assumed.append("the safety gate is switched off in rules.yaml: a broken safety rule does not cap the score")
+    shells = unfamiliar.closed_in(matrix, plans, {p.name for p in parts if p.category == "structure"} - fixed_set)
+    for n, shell in shells.items():
+        rep["parts"][n]["reason"] = (f"{n} is closed in on all sides by {shell}, which is drawn as one closed solid. In reality it has to open "
+                                     "somewhere: draw its halves as separate parts.")
+    held = {t: s["held_in"] for t, pl in plans.items() for s in pl["steps"] if s.get("held_in")}
+    if held:
+        assumed.append(f"{_some([f'{t} in {h}' for t, h in held.items()])}: gripped on all sides, taken as a snap-in holder; the force is not known")
+    if shells:
+        who = list(dict.fromkeys(shells.values()))
+        assumed.append(f"{len(shells)} components sit in {'housings' if len(who) > 1 else 'a housing'} drawn as one closed solid: {_some(who)}. "
+                       "Draw the halves as separate parts")
+    rep["product"]["why"] = unfamiliar.why_no_score(rep["parts"], shells, prep.unreadable)
+    empty = unfamiliar.empty_holes(parts, G)
+    if empty:
+        pairs = sorted(empty, key=lambda k: (-len(empty[k]), k))
+        assumed.append(f"{len(set().union(*empty.values()))} screw holes that line up are empty, for example between {pairs[0][0]} and {pairs[0][1]} "
+                       f"({len(empty[pairs[0]])}). Screws are probably missing in the file, so the score is too high")
+    flexible = soft.kinds(parts)
+    doubts, remarks_ = soft.notes(flexible, plans)
+    assumed += doubts
+    info_notes += remarks_
     warned = [c for c in pre["checks"] if c["level"] == "warn"]
     # ports and switches are usually pushed in or soldered: worth saying, but no reason for doubt
     pushed = [n for n in loose if has_word(n, rules["design"]["locked"])]
@@ -351,6 +390,19 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
                        "it is harder to service than this score says")
     if pushed:
         info_notes.append(f"{_some(pushed)}: no screw, clip or glue in the CAD file, taken as pushed in")
+    powered = [n for n in components if n not in connected(parts, G, attached, plugged)]
+    cells = [n for n in powered if any(p.name == n and p.bom.get("material") == "Li-ion" for p in parts)]
+    if cells:
+        assumed.append(f"the CAD file does not show how {_some(cells)} is connected: unplugging is missing in the plan, the time, "
+                       "the handling and the safety check")
+    others = [n for n in powered if n not in cells and subsystem_of(n, rules) not in ("other", "wiring")]
+    if others:
+        info_notes.append(f"no cable or plug is drawn at {_some(others)}; if the real parts have one, unplugging is missing in their "
+                          "plan, time and handling")
+    same = rep["product"]["same_for_all"]
+    if same:
+        info_notes.append(f"{', '.join(label(c) for c in same)}: the same score for all components, so {'it does' if len(same) == 1 else 'they do'} "
+                          f"not help to tell them apart ({sum(rules['criteria_weights'][c] for c in same) * 100:.0f}% of the score)")
     wires = sorted({w for p in rep["parts"].values() for w in p["metrics"].get("cables_in_way", [])})
     if wires:
         assumed.append(f"{'; '.join(wires[:2])}{f' (and {len(wires) - 2} more)' if len(wires) > 2 else ''}. "
@@ -361,9 +413,11 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
     if bundle:
         rep = score(apply_model(rep, bundle))
         info_notes.append(f"removal times are corrected with {bundle['report']['items_train']} timed repairs")
+    elif fit:
+        info_notes.append(f"removal times include limited access, fitted on {fit['items_train']} timed parts of {fit['products']} products")
     elif factor:
         info_notes.append(f"removal times are calibrated: x {factor['factor']:g}, from {factor['items_train']} timed parts")
-    info_notes += [f"the {what} was not used: {why}" for what, why in (("learned time correction", no_model),
+    info_notes += [f"the {what} was not used: {why}" for what, why in (("learned time correction", no_model), ("access term", no_fit),
                                                                        ("time calibration", no_factor)) if why]
     info_notes += ["times: " + w for w in remarks([p["time"]["outside"] for p in rep["parts"].values() if p["time"]])]
     if service_path and not service:
@@ -409,6 +463,11 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
         if prep.missed:
             rep["product"].update(final_score=None, band="Parts missing", calculation=None,
                                   withheld="Parts of the product could not be read, so a score would be too high.")
+    on = {}
+    for h in attached.values():
+        on[h] = on.get(h, 0) + 1
+    rep["flexible"] = soft.by_kind(flexible)
+    rep["bundles"] = bundle_notes({p.name: len(p.members) for p in parts if p.members}, on)
     rep["sensitivity"], rep["basis"] = sensitivity(rep, rules), basis(rules)
     rep["preflight"], rep["classification"] = pre, summary["classification"]
     t0 = _tick(timing, "scoring", t0)
@@ -431,12 +490,12 @@ def analyse(prep, out_dir, fixed=None, service_path=None, rules_path=RULES, limi
 
     summary.update(
         status="done", parts=len(parts), fixed=sorted(fixed_set), product=rep["product"],
-        confidence=rep["confidence"], sensitivity=rep["sensitivity"], basis=rep["basis"],
+        confidence=rep["confidence"], sensitivity=rep["sensitivity"], basis=rep["basis"], bundles=rep["bundles"], flexible=rep["flexible"],
         components=[{"name": n, "status": p["status"], "reason": p["reason"], "score": p["final_score"],
                      "band": p["band"], "steps": p["metrics"].get("n_steps"),
                      "minutes": p["metrics"].get("recorded_min") or p["metrics"].get("corrected_repair_min") or p["metrics"].get("estimated_repair_min"),
                      "seconds": p["metrics"].get("scored_s"), "recorded_min": p["metrics"].get("recorded_min"),
-                     "time": p["time"], "safety": p["safety"], "standards": p["standards"], "gate": p["gate_triggered"], "repair": p["repair"],
+                     "time": p["time"], "range_s": p["metrics"].get("range_s"), "bundles": p["bundles"], "damage": p["damage"], "safety": p["safety"], "standards": p["standards"], "gate": p["gate_triggered"], "repair": p["repair"],
                      "justification": p["justification"], "recommendations": p["recommendations"][:3],
                      "sequence": [{"part": s["part"], "direction": s["direction"],
                                    **{k: s[k] for k in ("unplug", "snap", "tilt") if s.get(k)},
@@ -514,6 +573,7 @@ if __name__ == "__main__":
     a.add_argument("--ai", action="store_true", help="ask Claude about unclear parts")
     a.add_argument("--ai-response", default=None)
     a.add_argument("--service", default=None)
+    a.add_argument("--no-memory", action="store_true", help="ignore the answers given for earlier files (for core.repro)")
     c = sub.add_parser("compare")
     c.add_argument("step_a")
     c.add_argument("step_b")
@@ -528,7 +588,7 @@ if __name__ == "__main__":
 
     if args.cmd == "analyze":
         s = run_pipeline(args.step, args.out, args.bom, args.fixed, args.ai_response, args.ai,
-                         service_path=args.service, progress=show, learned=memory.STORE)
+                         service_path=args.service, progress=show, learned=None if args.no_memory else memory.STORE)
         print_summary(s)
     else:
         out = Path(args.out)

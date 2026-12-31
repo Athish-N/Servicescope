@@ -16,6 +16,8 @@ from core.dashboard import build_dashboard, fix_card, page
 from core import ai_classify, fixes as F
 from core.autofix import describe
 from core.pipeline import run_pipeline
+from core.contacts import build_contact_graph
+from core.removal import declare_plugs
 from core.units import load_for_bom
 
 
@@ -46,6 +48,7 @@ def main():
     parts = load_for_bom(args.step, args.bom, shapes=True)
     ops = fix["ops"] if fix else [{"op": "shift", "parts": [m["move"], *m["with"]], "axis": m["axis"], "mm": m["mm"]}
                                   for m in fixes["moves"]]
+    declare_plugs(parts, build_contact_graph(parts, tol=0.1))      # moved plugs stay connected
     new = F.rebuild(parts, ops)
     bom = out / "fixed_design_bom.csv"
     ai_classify.write_rows([{**p.bom, "instance": p.name} for p in new], bom)

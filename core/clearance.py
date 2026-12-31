@@ -141,6 +141,101 @@ def _nearest(P, ptr, lo, hi, tip, u, s_from, s_to, skip, search):
     return best, who
 
 
+@njit(cache=True, parallel=True)
+def _open_ways(P, D, off, V, F, ptr, lo, hi):
+    """For every point: how many of its straight views D[n] to the outside no part cuts through."""
+    out = np.zeros(len(P), np.int64)
+    for n in prange(len(P)):
+        for w in range(D.shape[1]):
+            d0, d1, d2 = D[n, w, 0], D[n, w, 1], D[n, w, 2]
+            free = True
+            for k in range(len(ptr) - 1):
+                if off[n, k]:
+                    continue
+                near, far = 1e-3, np.inf                 # the box of the part first
+                for a in range(3):
+                    d, p = D[n, w, a], P[n, a]
+                    if abs(d) < 1e-12:
+                        if p < lo[k, a] or p > hi[k, a]:
+                            far = -1.0
+                    else:
+                        t0, t1 = (lo[k, a] - p) / d, (hi[k, a] - p) / d
+                        near, far = max(near, min(t0, t1)), min(far, max(t0, t1))
+                if near > far:
+                    continue
+                for f in range(ptr[k], ptr[k + 1]):
+                    a, b, c = V[F[f, 0]], V[F[f, 1]], V[F[f, 2]]
+                    x0, x1, x2 = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+                    y0, y1, y2 = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+                    h0, h1, h2 = d1 * y2 - d2 * y1, d2 * y0 - d0 * y2, d0 * y1 - d1 * y0
+                    det = x0 * h0 + x1 * h1 + x2 * h2
+                    if abs(det) < 1e-12:
+                        continue
+                    s0, s1, s2 = P[n, 0] - a[0], P[n, 1] - a[1], P[n, 2] - a[2]
+                    u = (s0 * h0 + s1 * h1 + s2 * h2) / det
+                    if u < 0 or u > 1:
+                        continue
+                    q0, q1, q2 = s1 * x2 - s2 * x1, s2 * x0 - s0 * x2, s0 * x1 - s1 * x0
+                    v = (d0 * q0 + d1 * q1 + d2 * q2) / det
+                    if v < 0 or u + v > 1:
+                        continue
+                    if (y0 * q0 + y1 * q1 + y2 * q2) / det > 1e-3:
+                        free = False
+                        break
+                if not free:
+                    break
+            out[n] += free
+    return out
+
+
+def _views(u):
+    """Straight along u, and 8 ways each at 30 and 45 degrees to it."""
+    e = np.cross(u, np.eye(3)[int(np.argmin(np.abs(u)))])
+    e /= np.linalg.norm(e)
+    f = np.cross(u, e)
+    return np.array([u] + [np.cos(t) * u + np.sin(t) * (np.cos(a) * e + np.sin(a) * f)
+                           for t in (np.pi / 6, np.pi / 4) for a in np.arange(8) * np.pi / 4])
+
+
+def _out_of_sight(parts, plans, attached, cables):
+    """{component: [fasteners in its plan whose head cannot be seen from outside at that moment]}. Cables are pushed aside."""
+    names = list(parts)
+    at, asks = {n: k for k, n in enumerate(names)}, {}
+    for comp, plan in plans.items():
+        for st, gone in _order(plan, parts, attached):
+            if parts.get(st["part"], {}).get("category") == "fastener":
+                asks.setdefault((st["part"], st["direction"], gone), []).append(comp)
+    out = {c: [] for c, plan in plans.items() if plan.get("ok", True)}
+    if not asks:
+        return out
+    verts = [np.asarray(parts[n]["verts"], float).reshape(-1, 3) for n in names]
+    faces = [np.asarray(parts[n]["faces"], np.int64).reshape(-1, 3) for n in names]
+    start = np.cumsum([0] + [len(v) for v in verts])
+    ptr = np.cumsum([0] + [len(f) for f in faces])
+    F = np.vstack([f + s for f, s in zip(faces, start)])
+    lo = np.array([v.min(axis=0) if len(v) else np.full(3, np.inf) for v in verts])
+    hi = np.array([v.max(axis=0) if len(v) else np.full(3, -np.inf) for v in verts])
+    P, D, off, heads = [], [], np.zeros((len(asks), len(names)), np.bool_), {}
+    for i, (n, way, gone) in enumerate(asks):
+        if (n, way) not in heads:
+            head = head_axis(parts[n], way) if parts[n].get("axis") is not None else None
+            if head is None:
+                k, sg = "XYZ".index(way[1]), 1.0 if way[0] == "+" else -1.0
+                top, u = (lo[at[n]] + hi[at[n]]) / 2, np.eye(3)[k] * sg
+                top[k] = hi[at[n], k] if sg > 0 else lo[at[n], k]
+                head = top, u
+            heads[n, way] = head[0] + 0.05 * head[1], _views(np.asarray(head[1], float))
+        P.append(heads[n, way][0])
+        D.append(heads[n, way][1])
+        off[i, [at[x] for x in {n, *gone, *cables, *(a for a, h in attached.items() if h == n)} if x in at]] = True
+    ways = _open_ways(np.array(P), np.array(D), off, np.vstack(verts), F, ptr, lo, hi)
+    for (n, _, _), comps, free in zip(asks, asks.values(), ways):
+        if not free:
+            for c in comps:
+                out[c].append(n)
+    return {c: sorted(set(ns)) for c, ns in out.items()}
+
+
 def classify_gap(gap, tight_mm):
     if gap is None:
         return "ok"
@@ -337,7 +432,8 @@ def evaluate_clearance(parts, removal, rules, points=None):
         "hand_blocked": sum(1 for v in out.values() if v["hand_status"] == "blocked"),
     }
     return {"settings": C, "fasteners": out, "by_component": by_component, "unchecked": unchecked,
-            "reach": _reach(parts, removal["plans"], attached, cables, model, C) if model else {}, "summary": summary}
+            "reach": _reach(parts, removal["plans"], attached, cables, model, C) if model else {}, "summary": summary,
+            "out_of_sight": _out_of_sight(parts, removal["plans"], attached, cables) if points is None else {}}
 
 
 def for_component(clearance, name):
@@ -420,6 +516,8 @@ def _reach(parts, plans, attached, cables, model, C):
             todo = []
             if parts[n]["bom"].get("fastener_type") in ("clip", "snap") and parts[n]["category"] == "fastener":
                 todo.append(("clip", n, own))
+            if parts[n]["bom"].get("fastener_type") == "plug" and parts[n]["category"] == "fastener":
+                todo.append(("plug", n, own))
             todo += [("plug", c, (own | {c}) - {n}) for c in st.get("unplug", []) if c in lo]
             if i == len(steps) - 1 and n not in cables:
                 todo.append(("grip", n, own))
@@ -430,7 +528,7 @@ def _reach(parts, plans, attached, cables, model, C):
                     if what == "grip":
                         memo[key] = grip(n, k, sg, skip)
                     else:                              # a plug sits where the cable meets the part
-                        a, b = (lo[n], hi[n]) if what == "clip" else (np.maximum(lo[n], lo[other]), np.minimum(hi[n], hi[other]))
+                        a, b = (lo[n], hi[n]) if other == n else (np.maximum(lo[n], lo[other]), np.minimum(hi[n], hi[other]))
                         point = (a + b) / 2
                         point[k] = max(a[k], b[k]) if sg > 0 else min(a[k], b[k])
                         memo[key] = above(point, k, sg, skip, n)
