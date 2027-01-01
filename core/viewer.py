@@ -202,7 +202,7 @@ const ROLE_COLOR = {target:0x3fb950, obstruction:0xf85149, fastener:0xf0a030};
 const CLR_COLOR = {blocked:0xd946ef, tight:0xd4a000};
 const CRITERIA = ['access','step_count','fastener_complexity','replaceability',
                   'repair_time','ergonomics','modularity','safety'];
-const LABEL = {step_count: 'handling', repair_time: 'removal time'};
+const LABEL = {step_count: 'handling', repair_time: 'fastener time'};
 const verdict = v => v ? `<div>Safety: <b style="color:${v === 'PASS' ? '#3fb950' : v === 'FAIL' ? '#f85149' : '#97a3b3'}">${esc(v)}</b></div>` : '';
 
 /* ---------- scene ---------- */
@@ -276,14 +276,15 @@ function style(name, hex, opacity) {
 }
 
 /* ---------- panel pieces ---------- */
-function scoreColor(s) { return s === null ? '#97a3b3' : s >= 75 ? '#3fb950' : s >= 50 ? '#d29922' : s >= 25 ? '#f0883e' : '#f85149'; }
+function scoreColor(s, safe) { return safe === 'FAIL' ? '#f85149' : s === null ? '#97a3b3' : s >= 75 ? '#3fb950' : s >= 50 ? '#d29922' : s >= 25 ? '#f0883e' : '#f85149'; }
 
 const show = x => x === null || x === undefined ? 'n/a' : x;
 function renderProduct() {
   const p = D.product;
-  let h = `<h3>Product score</h3><div><span class="big" style="color:${scoreColor(p.final_score)}">${show(p.final_score)}</span>
+  let h = `<h3>Product score</h3><div><span class="big" style="color:${scoreColor(p.final_score, (p.unreliable || []).length ? 'FAIL' : p.safety)}">${show(p.final_score)}</span>
     <span class="mute"> / 100</span><span class="band">${esc(p.band)}</span></div>`;
   h += verdict(p.safety);
+  (p.unreliable || []).forEach(x => h += `<div class="gate">Not reliable: ${esc(x)}</div>`);
   if (p.gate_triggered_on.length)
     h += `<div class="gate">Safety gate triggered: ${esc(p.gate_triggered_on.join(', '))}</div>`;
   if (D.confidence) h += `<div class="mute">Confidence: ${esc(D.confidence.level)}, from ${p.scored} of ${p.components} components</div>`;
@@ -299,7 +300,7 @@ function renderScore(comp) {
   const s = D.scores[comp];
   if (!s) { $('score').innerHTML = ''; return; }
   if (s.final === null) { $('score').innerHTML = `<h3>${esc(comp)}</h3><b>Not analysed</b><div class="mute">${esc(s.reason)}</div>`; return; }
-  let h = `<h3>${esc(comp)} score</h3><div><span class="big" style="color:${scoreColor(s.final)}">${s.final}</span>
+  let h = `<h3>${esc(comp)} score</h3><div><span class="big" style="color:${scoreColor(s.final, s.safety)}">${s.final}</span>
     <span class="mute"> / 100</span><span class="band">${esc(s.band)}</span></div>`;
   h += verdict(s.safety);
   if (s.gate) h += `<div class="gate">Safety gate applied (weighted score was ${s.weighted})</div>`;

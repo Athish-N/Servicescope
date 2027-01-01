@@ -33,7 +33,7 @@ def test_frozen_file_names_code_rules_and_cad_files(frozen):
     d = json.loads((frozen / "predictions.json").read_text(encoding="utf-8"))
     a = d["versions"]["A"]
     assert all(len(x) == 64 for x in (d["code_sha256"], d["rules_sha256"], a["step_sha256"], a["bom_sha256"], d["digest"]))
-    assert d["frozen_at"] and a["components"]["BATTERY"]["seconds"] == pytest.approx(103.2) and a["product"]["score"] == 68.0
+    assert d["frozen_at"] and a["components"]["BATTERY"]["seconds"] == pytest.approx(103.2) and a["product"]["score"] == 82.5
     assert study.load(frozen)["digest"] == d["digest"]
     items = study.items(d)
     assert items["B", "BATTERY"]["est_min"] == pytest.approx(76.2 / 60, abs=0.001) and "COVER" in items["B", "BATTERY"]["required_parts"]
@@ -43,7 +43,7 @@ def test_changed_predictions_are_refused(frozen, runs):
     with pytest.raises(ValueError, match="already"):
         study.freeze(runs, frozen)
     f = frozen / "predictions.json"
-    f.write_text(f.read_text(encoding="utf-8").replace("68.0", "88.0"), encoding="utf-8")
+    f.write_text(f.read_text(encoding="utf-8").replace("82.5", "88.0"), encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         study.load(frozen)
 
@@ -119,6 +119,8 @@ def test_claims_are_refused_without_data(frozen):
 
 def test_enough_agreeing_data_meets_the_target(frozen):
     items = study.items(study.load(frozen))
+    for (version, _), i in items.items():
+        i["product"] = version                                                 # as if they were two products: 12 different components
     c = claims(items, experts=ratings(items, 0), trials=times({k: [v["est_min"]] * 3 for k, v in items.items()}),
                truth=[dict(revision=k[0], component=k[1], part=p) for k, v in items.items() for p in v["required_parts"]])
     assert c["experts"]["verdict"] == c["time"]["verdict"] == c["recall"]["verdict"] == "MET"

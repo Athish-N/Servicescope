@@ -6,6 +6,17 @@
   {% if studies %}<div class="scroll"><table><tr><th>Files</th><th>Predictions frozen</th></tr>
   {% for s in studies %}<tr><td><a href="/study/{{ s.id }}">{{ s.name }}</a></td><td>{{ s.at }}</td></tr>{% endfor %}</table></div>
   {% else %}<p class="mute">None yet. Open a result and choose Start validation test.</p>{% endif %}</div>
+{% if done %}<div class="card"><h2>Test several products together</h2>
+  <p class="mute">Tick one result per product. A result that was compared with an earlier version brings that version along.</p>
+  {% for r in done %}<label class="check"><input type="checkbox" class="pick" value="{{ r.id }}"><span>{{ r.name }}{% if r.partner %} <span class="mute">with {{ r.partner }}</span>{% endif %}</span></label>{% endfor %}
+  <div class="actions"><button id="many">Freeze the predictions</button></div><p class="bad" id="err" role="alert"></p></div>
+<script>
+document.getElementById('many').onclick = async () => {
+  const jobs = [...document.querySelectorAll('.pick:checked')].map(e => e.value);
+  const r = await fetch('/study', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({jobs})}).then(x => x.json()).catch(() => ({error: 'The server does not answer'}));
+  if (r.url) location = r.url; else document.getElementById('err').textContent = r.error + '.';
+};
+</script>{% endif %}
 {% else %}
 {% if problem %}<div class="card bad" role="alert">{{ problem }}</div>{% else %}
 <div class="card"><h2>Test the predictions</h2>

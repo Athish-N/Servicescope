@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--bom", required=True)
     ap.add_argument("--fixed", default=None, help="part that stays in place (default: the largest)")
     ap.add_argument("--service", default=None, help="service records, as used for the original score")
+    ap.add_argument("--time-limit", default=None, help="as used for the original score")
     ap.add_argument("--fixes", default="runs/autofix.json")
     ap.add_argument("--pick", default=None, help="number of the fix to make, for example F2")
     ap.add_argument("--out", default="runs/fix")
@@ -65,8 +66,8 @@ def main():
     new_step = out / "fixed_design.step"
     assy.save(str(new_step), "STEP")
 
-    before = run_pipeline(args.step, out / "before", args.bom, fixed=args.fixed, service_path=args.service)
-    after = run_pipeline(new_step, out / "after", bom, fixed=args.fixed, service_path=args.service)
+    before = run_pipeline(args.step, out / "before", args.bom, fixed=args.fixed, service_path=args.service, time_limit=args.time_limit)
+    after = run_pipeline(new_step, out / "after", bom, fixed=args.fixed, service_path=args.service, time_limit=args.time_limit)
     scores = [json.loads((out / tag / s["files"]["score"]).read_text(encoding="utf-8"))
               for tag, s in (("before", before), ("after", after))]
     html = build_dashboard(*scores, f"before/{before['files']['viewer']}",

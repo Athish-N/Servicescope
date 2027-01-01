@@ -358,16 +358,18 @@ def _order(plan, parts, attached):
                 gone |= {n} | carried.get(n, set())
 
 
-def evaluate_clearance(parts, removal, rules, points=None):
+def evaluate_clearance(parts, removal, rules, points=None, only=None):
     """
     parts   : {name: {"verts": array, "faces": array, "category": str, "bom": dict,
                       "geom", "matrix": optional shared shape and its position,
                       "axis": optional (unit vector, [ways out]) from core.removal.screw_axis}}
     removal : the removal json ({"plans":..., "attached":...})
     points  : optional {name: point array}; sampled from the meshes when omitted
+    only: "tools" (room at the screws) or "hands" (room around the components), for trying other settings
     Returns {"settings", "fasteners": {name: {...}}, "by_component", "unchecked", "reach", "summary"}.
     A plan has other parts off by the time it reaches a screw than the next plan. "fasteners" holds the
     worst case of all plans, "by_component" what differs from it for one component.
+    "opening" is the room for the hand around each component (hand_room).
     "reach" lists where fingers do not fit: {component: [{what, part, near}]}.
     """
     C, attached = rules["clearance"], removal.get("attached", {})
@@ -398,7 +400,7 @@ def evaluate_clearance(parts, removal, rules, points=None):
                  np.array([p.min(axis=0) if len(p) else np.full(3, np.inf) for p in P]),
                  np.array([p.max(axis=0) if len(p) else np.full(3, np.inf) for p in P]))
     out, by_component = {}, {}
-    if row:
+    if row and only != "hands":
         rows = list(row.values())
         out = {r[0]: res for r, res in zip(rows, _tubes(rows, model, cables, C))}
         # with more parts off there is only more room: look again just where something was in the way
@@ -432,8 +434,9 @@ def evaluate_clearance(parts, removal, rules, points=None):
         "hand_blocked": sum(1 for v in out.values() if v["hand_status"] == "blocked"),
     }
     return {"settings": C, "fasteners": out, "by_component": by_component, "unchecked": unchecked,
-            "reach": _reach(parts, removal["plans"], attached, cables, model, C) if model else {}, "summary": summary,
-            "out_of_sight": _out_of_sight(parts, removal["plans"], attached, cables) if points is None else {}}
+            "reach": _reach(parts, removal["plans"], attached, cables, model, C) if model and not only else {}, "summary": summary,
+            "opening": _openings(parts, removal["plans"], attached, cables, model, rules["ergonomics"]) if model and only != "tools" else {},
+            "out_of_sight": _out_of_sight(parts, removal["plans"], attached, cables) if points is None and not only else {}}
 
 
 def for_component(clearance, name):
@@ -534,6 +537,70 @@ def _reach(parts, plans, attached, cables, model, C):
                         memo[key] = above(point, k, sg, skip, n)
                 if memo[key]:
                     out.setdefault(comp, []).append({"what": what, "part": other, "near": memo[key]})
+    return out
+
+
+@njit(cache=True, parallel=True)
+def _narrowest(at, Q, need):
+    """For every centre: the point that leaves the smallest share of the width it asks for."""
+    share, which = np.full(len(at), np.inf), np.full(len(at), -1, np.int64)
+    for i in prange(len(at)):
+        for j in range(len(Q)):
+            x, y = Q[j, 0] - at[i, 0], Q[j, 1] - at[i, 1]
+            s = 4 * (x * x + y * y) / (need[j] * need[j])
+            if s < share[i]:
+                share[i], which[i] = s, j
+    return np.sqrt(share), which
+
+
+def hand_room(box, k, sign, obstacles, R):
+    """Room for a hand that reaches for a part along its way out. An opening should be at least as wide as the reach is
+    deep, up to the width that lets an arm through (MIL-STD-1472F, figure 39: two-hand and arm openings).
+    box: [low, high] of the part, k and sign: axis and direction out, obstacles: [(name, points)] that stay.
+    Returns {share of the needed width that is there, 1 = enough, free_mm, needed_mm, near}. The round opening may be
+    centred anywhere over the part; the best place counts."""
+    o = [x for x in range(3) if x != k]
+    lo, hi = np.asarray(box[0], float), np.asarray(box[1], float)
+    top, arm = (hi[k] if sign > 0 else lo[k]), R["arm_opening_mm"]
+    at = np.stack(np.meshgrid(*(np.linspace(lo[x], hi[x], 11) for x in o)), axis=-1).reshape(-1, 2)
+    Q, need, owner = [], [], []
+    for name, P in obstacles:
+        s = sign * (P[:, k] - top)
+        q = P[:, o]
+        m = (s > 1.0) & np.all((q > lo[o] - arm / 2) & (q < hi[o] + arm / 2), axis=1)
+        if m.any():
+            Q.append(q[m])
+            need.append(np.minimum(s[m] * R["width_per_depth"], arm))
+            owner += [name] * int(m.sum())
+    free = {"share": 1.0, "free_mm": None, "needed_mm": None, "near": None}
+    if not Q:
+        return free
+    need = np.concatenate(need)
+    share, which = _narrowest(at, np.ascontiguousarray(np.vstack(Q)), need)
+    i = int(np.argmax(share))
+    if share[i] >= 1:
+        return free
+    j = which[i]
+    return {"share": round(float(share[i]), 3), "free_mm": round(float(share[i] * need[j]), 1), "needed_mm": round(float(need[j]), 1), "near": owner[j]}
+
+
+def _openings(parts, plans, attached, cables, model, R):
+    """{component: hand_room} at the moment it is taken out."""
+    names, ptr, full, low, high = model
+    P = {n: full[ptr[i]:ptr[i + 1]] for i, n in enumerate(names)}
+    out, arm = {}, R["arm_opening_mm"] / 2
+    for comp, plan in plans.items():
+        steps = list(_order(plan, parts, attached))
+        if not steps or not len(P.get(comp, ())):
+            continue
+        st, gone = steps[-1]
+        skip = gone | cables | {comp, *st.get("with", []), *st.get("unit", [])} | {a for a, h in attached.items() if h == comp}
+        k, up = "XYZ".index(st["direction"][1]), st["direction"][0] == "+"
+        a, b = P[comp].min(axis=0), P[comp].max(axis=0)
+        beside = np.all([(high[:, x] > a[x] - arm) & (low[:, x] < b[x] + arm) for x in range(3) if x != k], axis=0)
+        rises = high[:, k] > b[k] + 1 if up else low[:, k] < a[k] - 1
+        out[comp] = hand_room([a, b], k, 1 if up else -1, [(names[i], P[names[i]]) for i in np.flatnonzero(beside & rises)
+                                                          if names[i] not in skip], R)
     return out
 
 

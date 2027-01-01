@@ -26,7 +26,7 @@ def test_hand_derived_blockers(analysed, rev):
 def test_moving_the_pcb_improves_the_battery(analysed):
     a, b = (comps(analysed(*REV[r])[0])["BATTERY"] for r in "AB")
     assert (a["steps"], b["steps"]) == (17, 12)
-    assert a["gate"] and a["score"] == 30 and not b["gate"] and b["score"] == pytest.approx(78.3)
+    assert not a["gate"] and a["score"] == pytest.approx(76.8) and not b["gate"] and b["score"] == pytest.approx(82.9)
 
 
 def test_bad_tool_access_is_found_and_costs_points(analysed):
@@ -39,7 +39,10 @@ def test_bad_tool_access_is_found_and_costs_points(analysed):
         assert set(found) == set(want)
         for n, w in want.items():
             assert found[n][f"{gap}_limited_by"] == w["near"] and found[n][f"{gap}_gap_mm"] == pytest.approx(w["gap_mm"], abs=0.1)
-    assert comps(c[0])["FAN"]["score"] == pytest.approx(comps(b[0])["FAN"]["score"] - 0.1 * (3 + 5), abs=0.11)
+    report = lambda r: json.loads((r[1] / r[0]["files"]["score"]).read_text(encoding="utf-8"))["parts"]["FAN"]
+    # the driver gap costs 3, the hand 5, and the RIB also narrows the opening over the fan
+    lost = [report(r)["criteria"]["ergonomics"]["score"] for r in (b, c)]
+    assert lost[0] == 100 and lost[1] == pytest.approx(100 * report(c)["metrics"]["hand_share"] - 3 - 5, abs=0.1) and report(c)["metrics"]["hand_share"] < 1
     assert not any(v["shaft_status"] != "ok" or v["hand_status"] != "ok" for v in json.loads(
         (b[1] / "appliance_revB_clearance.json").read_text(encoding="utf-8"))["fasteners"].values())
 
@@ -48,8 +51,8 @@ def test_bad_tool_access_is_found_and_costs_points(analysed):
 def test_fan_unit_scores_the_same_with_and_without_its_bom(analysed):
     with_bom = analysed("Dump/fan_unit.step", "Dump/fan_unit_bom.csv")[0]
     without = analysed("Dump/fan_unit.step")[0]
-    assert with_bom["product"]["final_score"] == pytest.approx(87.9)
-    assert without["product"]["final_score"] == pytest.approx(87.9, abs=0.3)      # the gasket counts as glued
+    assert with_bom["product"]["final_score"] == pytest.approx(90.2)
+    assert without["product"]["final_score"] == pytest.approx(90.2, abs=0.3)      # the gasket counts as glued
 
 
 @needs_samples

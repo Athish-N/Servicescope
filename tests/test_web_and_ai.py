@@ -58,9 +58,9 @@ def test_two_versions_are_compared(client):
     a = upload(client, out + "appliance_revA.step", out + "bom_revA.csv")
     assert wait(client, a)["partner"] is None
     b = upload(client, out + "appliance_revB.step", out + "bom_revB.csv", against=a)
-    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(68.0)}
+    assert wait(client, b)["partner"] == {"id": a, "name": "appliance_revA.step", "score": pytest.approx(82.5)}
     page = client.get(f"/compare/{a}/{b}")
-    assert page.status_code == 200 and "68.0" in page.text and "82.5" in page.text
+    assert page.status_code == 200 and "82.5" in page.text and "84.4" in page.text
     assert client.get(f"/compare/{a}/0000000000").status_code == 404
 
 
@@ -95,7 +95,7 @@ def test_auto_fix_improves_revision_a(client):
     assert page.status_code == 200 and "Reachable with these moves" in page.text
     fixes = json.loads((web.RUNS / job / "autofix.json").read_text(encoding="utf-8"))
     after = json.loads((web.RUNS / job / "fix/after/summary.json").read_text(encoding="utf-8"))
-    assert fixes["reachable"] > fixes["score"] == pytest.approx(68.0)
+    assert fixes["reachable"] > fixes["score"] == pytest.approx(82.5)
     assert after["product"]["final_score"] == pytest.approx(fixes["reachable"], abs=0.2)
 
 
@@ -114,7 +114,7 @@ def test_repair_and_position_are_set_on_the_page(client):
     client.post(f"/confirm/{job}", json={"types": {}, "settings": {"BATTERY": {"repair": "rarely", "position": "locked", "keep_near": ["FAN", "NOPE"]},
                                                                   "FAN": {"repair": "rarely"}, "SWITCH": {"repair": "rarely"}, "PCB": 5}})
     s = wait(client, job)["summary"]
-    assert s["product"]["final_score"] == pytest.approx(75.0)          # all equal: the plain average
+    assert s["product"]["final_score"] == pytest.approx(83.2)          # all equal: the plain average
     shown = {c["name"]: c for c in client.get(f"/parts/{job}").get_json()["settings"]}
     assert (shown["BATTERY"]["position"], shown["BATTERY"]["keep_near"], shown["BATTERY"]["assumed"]) == ("locked", ["FAN"], "often")
 

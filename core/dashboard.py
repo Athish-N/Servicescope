@@ -16,13 +16,9 @@ import json
 from html import escape
 from pathlib import Path
 
-import yaml
-
 from core.compare import compare, label as name_of
-from core.scoring import _sha
-from core.sensitivity import winner
-
-RULES = Path(__file__).resolve().parent.parent / "rules" / "rules.yaml"
+from core.scoring import rated
+from core.sensitivity import winner, winner_text
 
 CSS = """
 :root{--bg:#f6f8fa;--card:#fff;--line:#d8dee4;--text:#1f2328;--mute:#656d76;--good:#1a7f37;--bad:#cf222e;--blue:#0969da}
@@ -182,11 +178,15 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
     ma, mb = a["meta"], b["meta"]
     out = []
     P = c["product"]
+    a, b = rated(a), rated(b)
     out.append(f'<div class="wrap"><h1>ServiceScope - revision comparison</h1>'
                f'<div class="mute">{escape(str(c["a"]))} &rarr; {escape(str(c["b"]))} &nbsp;|&nbsp; '
                f'rules v{escape(str(c["rules_a"]))} / v{escape(str(c["rules_b"]))}</div>')
     if not c["same_rules"]:
         out.append('<div class="card bad"><b>Warning:</b> the two reports used different rule files, '
+                   'so the scores are not comparable.</div>')
+    elif c["time_limits"][0] != c["time_limits"][1]:
+        out.append('<div class="card bad"><b>Warning:</b> the two versions were scored with different time limits, '
                    'so the scores are not comparable.</div>')
     btns = ""
     if viewer_a:
@@ -205,17 +205,21 @@ def build_dashboard(a, b, viewer_a=None, viewer_b=None, intro=""):
         out.append(f'<div class="card"><div class="mute">{label}</div><div class="big">{_show(p["final_score"])}</div>'
                    f'<span class="pill">{escape(p["band"])}</span>{g}</div>')
     for label, rep in (("A", a), ("B", b)):
+        p = rep["product"]
+        late += [f'<p class="bad">Revision {label}: {escape(x)}</p>' for x in p.get("unreliable", [])]
+        if p.get("service_depth"):
+            late.append(f'<p>Revision {label}, service depth: ' + "; ".join(f'{escape(n)} {escape(rep["parts"][n]["service_depth"])}' for n in p["service_depth"]) + "</p>")
+        if p.get("same_text"):
+            late.append(f'<p class="mute">Revision {label}: {escape(p["same_text"])}</p>')
         if rep["product"].get("capped"):
             late.append(f'<p class="bad">Revision {label}: product score {escape(rep["product"]["capped"]["why"])}</p>')
     out.append(f'<div class="card"><div class="mute">Change</div><div class="big {_cls(P["delta"])}">{_sign(P["delta"])}</div>'
                f'<div class="mute">points out of 100</div></div></div>')
     out += late
     # does the better version stay better when the team's own weights and times are changed?
-    if a["meta"].get("rules_sha256") == b["meta"].get("rules_sha256") == _sha(RULES):
-        w = winner(a, b, yaml.safe_load(RULES.read_text(encoding="utf-8")))
-        if w:
-            out.append(f'<p class="mute">With weights and times changed by 50%, B scores higher in {w["b_better"]} of '
-                       f'{w["cases"]} cases and A in {w["a_better"]}.</p>')
+    w = winner(a, b) if c["same_rules"] else None
+    if w:
+        out.append(f'<p class="mute">{escape(winner_text(w))}</p>')
 
     # subsystems
     out.append('<h2>Subsystems</h2><div class="card"><table><tr><th>subsystem</th><th class="n">A</th>'

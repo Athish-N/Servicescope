@@ -160,7 +160,7 @@ def test_snap_fit():
 
 def test_opening_in_the_floor_frees_the_battery():
     f = next(f for f in of(found("A", FULL), "removal_direction") if f["part"] == "BATTERY")
-    assert f["direction"] == "-Z" and f["steps"] == [17, 12] and f["safety"] == ["FAIL", "PASS"]
+    assert f["direction"] == "-Z" and f["steps"] == [17, 12] and f["safety"] == ["PASS", "PASS"]       # many steps are no hazard
     # the cover still has to come off to unplug the battery, and nobody checked that plug and wires pass the opening
     assert f["verdict"] == "Needs engineering verification"
     assert [c["check"] for c in f["checks"] if c["result"] == "unknown"] == ["cables"]
@@ -172,7 +172,7 @@ def test_ranked_by_time_for_the_change_needed():
     for r in (found("A", FULL), found("B", FULL)):
         rank = [f["saved_s"] / len(f["change_list"]) for f in r["fixes"]]
         assert rank == sorted(rank, reverse=True) and [f["id"] for f in r["fixes"]] == [f"F{i}" for i in range(1, len(rank) + 1)]
-        assert all(f["saved_s"] > 0 or f["safety"] == ["FAIL", "PASS"] for f in r["fixes"])
+        assert all(f["saved_s"] > 0 for f in r["fixes"])
 
 
 # ---------------------------------------------------------------- the exported file

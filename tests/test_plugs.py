@@ -1,4 +1,4 @@
-"""Phase A: a battery has to be unplugged, a criterion that tells nothing says so, filled-in constraints."""
+"""A battery has to be unplugged, a criterion that tells nothing says so, filled-in constraints."""
 import json
 
 import networkx as nx
@@ -114,10 +114,12 @@ def test_the_battery_is_live_until_its_plug_is_pulled():
     assert violated(plan_of(parts, connects="PCB"), parts) == {"S1"}                         # the plug is not the battery's
 
 
-def test_rev_a_still_fails_and_says_only_what_is_true(revs):
+def test_rev_a_passes_only_while_its_battery_can_be_unplugged_first(revs, live):
     a = report(revs["A"])["parts"]["BATTERY"]
-    assert a["safety"] == "FAIL" and a["final_score"] == 30
-    assert [v["id"] for v in a["safety_violations"]] == ["S2"] and "17 steps" in a["safety_violations"][0]["why"]
+    assert a["safety"] == "PASS" and "17 steps" in a["service_depth"]
+    b = report(live)["parts"]["BATTERY"]
+    assert b["safety"] == "FAIL" and b["final_score"] == 30
+    assert [v["id"] for v in b["safety_violations"]] == ["S1"] and "PCB" in b["safety_violations"][0]["why"]
     assert part(revs["B"][0], "BATTERY")["safety"] == "PASS"
 
 

@@ -19,7 +19,7 @@ def _delta(x, y):
 
 def label(criterion):
     """Name of a criterion for the user. step_count keeps its old key but counts handling moves."""
-    return {"step_count": "handling", "repair_time": "removal time"}.get(criterion, criterion.replace("_", " "))
+    return {"step_count": "handling", "repair_time": "fastener time"}.get(criterion, criterion.replace("_", " "))
 
 
 def _seconds(p):
@@ -32,6 +32,7 @@ def compare(a, b):
     out = {"a": a["meta"].get("step_file"), "b": b["meta"].get("step_file"),
            "rules_a": a["meta"].get("rule_version"), "rules_b": b["meta"].get("rule_version"),
            "same_rules": a["meta"].get("rules_sha256") == b["meta"].get("rules_sha256"),
+           "time_limits": [(r.get("time_limit") or {}).get("seconds") for r in (a, b)],
            "product": {"a": a["product"]["final_score"], "b": b["product"]["final_score"],
                        "delta": _delta(a["product"]["final_score"], b["product"]["final_score"])},
            "subsystems": {}, "parts": {},
@@ -68,6 +69,8 @@ def show(c):
     print(f"\nREVISION COMPARISON:  {c['a']}  ->  {c['b']}")
     if not c["same_rules"]:
         print("  WARNING: the two reports used different rule files. Scores are not comparable.")
+    if c["time_limits"][0] != c["time_limits"][1]:
+        print("  WARNING: the two reports used different time limits. Scores are not comparable.")
     p = c["product"]
     print(f"\nProduct score: {p['a']}  ->  {p['b']}   ({sign(p['delta'])})")
 

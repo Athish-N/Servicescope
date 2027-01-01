@@ -156,10 +156,11 @@ def bundles(steps, info):
 def estimate(steps, info, rules, adj, room=None, mass=None):
     """dict(removal_s, reassembly_s, reassembly_note, rows, warnings, turns). mass: kg, or a range (from, to)."""
     n = dict.fromkeys(TASKS, 0)
+    held = 0                                                 # fasteners a tool or finger is put on, without plugs and lids
     low, high = (mass if isinstance(mass, (tuple, list)) else (mass, mass)) if mass is not None else (0.0, None)
     turn = "turn_heavy" if low >= ONE_HAND_KG else "turn"
     in_hand, way = None, None
-    thick, long, unmeasured = [], [], []
+    thick, long, unmeasured, clips, screws = [], [], [], 0, 0
     for s in steps:
         bom, category = info[s["part"]]["bom"], info[s["part"]]["category"]
         if way is not None and s["direction"] != way:
@@ -183,16 +184,19 @@ def estimate(steps, info, rules, adj, room=None, mass=None):
             n["tool_change"] += 1
             in_hand = tool
         n["position"] += 1
+        held += 1
         n["hidden"] += (room or {}).get(s["part"], {}).get("shaft_status") == "blocked"
         n["nut"] += sum(info[x]["bom"].get("fastener_type") == "nut" for x in s.get("with", []))
         if kind in ("clip", "snap"):
             n["clip"] += 1
             n["remove"] += 1
+            clips += 1
         elif kind == "rivet":
             n["rivet"] += 1
         elif kind == "nut":
             n["nut"] += 1
         else:                                                # the time of a screw includes putting it aside
+            screws += 1
             thread = info[s["part"]].get("thread")
             ratio = thread[1] / thread[0] if thread else None
             n["screw_long" if ratio is None or ratio > 3 else "screw_short" if ratio < 2 else "screw_medium"] += 1
@@ -205,6 +209,9 @@ def estimate(steps, info, rules, adj, room=None, mass=None):
                 thick.append(f"{s['part']} ({size or 'thick'})")
     n["glue"] = len(glue_joints(steps, info, adj))
 
+    # what loosening the fasteners takes, without looking for them, changing tools, and everything that is no fastener
+    work = held * rules["times"]["position"]["s"] + clips * (rules["times"]["clip"]["s"] + rules["times"]["remove"]["s"]) + sum(
+        n[k] * rules["times"][k]["s"] for k in ("screw_short", "screw_medium", "screw_long", "rivet", "nut"))
     outside = {"thick": thick, "long": long, "unmeasured": unmeasured}
     if low > LIMIT_KG:
         outside["heavy"] = [f"the product weighs more than {LIMIT_KG:g} kg; the published times are for lighter ones"]
@@ -229,4 +236,5 @@ def estimate(steps, info, rules, adj, room=None, mass=None):
         s, gap = by_table(n, other["times"])
         second = {"name": other["name"], "removal_s": s, "missing": gap}
     low_s, high_s = spread(rows, rules, len(unmeasured), low < ONE_HAND_KG and high is not None and high >= ONE_HAND_KG)
-    return {"removal_s": total, "low_s": low_s, "high_s": high_s, "reassembly_s": back, "reassembly_note": note, "second": second, "rows": rows, "outside": outside, "warnings": remarks([outside]), "turns": n["turn"] + n["turn_heavy"]}
+    return {"removal_s": total, "fastener_s": round(work, 2), "screws": screws, "screws_outside": len({x.split(" (")[0] for x in thick} | set(long)),
+            "too_heavy": low > LIMIT_KG, "low_s": low_s, "high_s": high_s, "reassembly_s": back, "reassembly_note": note, "second": second, "rows": rows, "outside": outside, "warnings": remarks([outside]), "turns": n["turn"] + n["turn_heavy"]}

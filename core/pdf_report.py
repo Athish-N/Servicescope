@@ -8,8 +8,10 @@ import json
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from core.battery import lines
 from core.compare import label
-from core.scoring import access_text, second_table
+from core.sensitivity import winner, winner_text
+from core.scoring import FAILED, UNRELIABLE, access_text, rated, second_table
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -18,7 +20,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-TONE = {"Good": "#1a7f37", "Fair": "#9a6700", "Poor": "#bc4c00", "Critical": "#cf222e"}
+TONE = {"Good": "#1a7f37", "Fair": "#9a6700", "Poor": "#bc4c00", "Critical": "#cf222e", FAILED: "#cf222e", UNRELIABLE: "#cf222e"}
 GRID, HEAD = colors.HexColor("#d0d7de"), colors.HexColor("#f3f5f7")
 LONGEST = 700               # letters in one table cell: a row must fit on a page
 DETAILED = 40               # beyond this many components only the lowest scores are explained
@@ -49,8 +51,8 @@ def _how(step):
     return f"{step['part']} {step['direction']}" + (f" ({'; '.join(more)})" if more else "")
 
 
-def build_pdf(summary, path):
-    """summary: the content of summary.json of a finished run."""
+def build_pdf(summary, path, other=None):
+    """summary: the content of summary.json of a finished run. other: that of the earlier version it is compared with."""
     font, bold = _fonts()
     base = getSampleStyleSheet()["Normal"]
     P = lambda name, **k: ParagraphStyle(name, parent=base, **{"fontName": font, "fontSize": 9, "leading": 12.5, **k})
@@ -69,13 +71,15 @@ def build_pdf(summary, path):
                                  ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
         return out
 
+    summary = rated(summary)
     product, conf = summary["product"], summary["confidence"]
     comps = sorted(summary["components"], key=lambda c: (c["score"] is None, c["score"] or 0, c["name"]))
     scored = [c for c in comps if c["score"] is not None]
     out = [t("Serviceability report", h1), t(f"{summary['input']}, {summary['parts']} parts, fixed base: {', '.join(summary['fixed'])}", small),
            Spacer(1, 4 * mm)]
     score = "No score" if product["final_score"] is None else f"{product['final_score']} / 100"
-    out += [tint(f"{score}  {product['band']}", product["band"], 20),
+    doubts = product.get("unreliable") if product["final_score"] is not None else None
+    out += [tint(f"{product['band']}  (score {score})" if doubts else f"{score}  {product['band']}", product["band"], 20),
             t(f"{product['scored']} of {product['components']} components scored. Confidence in the input data: {conf['level']}.")]
     out += [Paragraph("• " + escape(r), small) for r in conf["reasons"]]
 
@@ -85,6 +89,12 @@ def build_pdf(summary, path):
         out.append(t(f"Parts that are repaired often count more: {product['calculation']}", small))
     if product.get("capped"):
         out.append(t(f"Product score {product['capped']['why']}."))
+    out += [tint(f"Not reliable: {x}", UNRELIABLE) for x in doubts or []]
+    if product.get("same_text"):
+        out.append(t(product["same_text"][:1].upper() + product["same_text"][1:] + ".", small))
+    limit = summary.get("time_limit")
+    if limit:
+        out.append(t(f"Time limit {limit['seconds']:g} s" + (f" for a {limit['product_type']}" if limit["product_type"] else "") + f", {limit['basis']}.", small))
     if product.get("damage_unknown"):
         out.append(t(f"Not known: {product['damage_unknown']}."))
     out += [t("Components, hardest first", h2)]
@@ -93,7 +103,7 @@ def build_pdf(summary, path):
         rows.append([t(c["name"]), t(c["score"]), tint(c["band"], c["band"]), t(c["steps"]), t("{:.0f} to {:.0f}".format(*c["range_s"]) if c.get("range_s") else f"{c['seconds']:.0f}"), t(c.get("repair", {}).get("level", "-")),
                      tint(c["safety"], {"PASS": "Good", "FAIL": "Critical"}.get(c["safety"])) if c["safety"] else t("no rule")])
     if scored:
-        out.append(table(rows, (56, 16, 22, 16, 20, 24, 26)))
+        out.append(table(rows, (50, 16, 28, 16, 20, 24, 26)))
     missing = [c for c in comps if c["score"] is None]
     if missing:
         out += [t("Not scored", h2)] + [Paragraph(f"<b>{escape(c['name'])}</b>: {escape(str(c['reason']))}", body) for c in missing[:DETAILED]]
@@ -104,6 +114,8 @@ def build_pdf(summary, path):
         out.append(t("Reasons", h2))
     for c in scored[:DETAILED]:
         block = [t(f"{c['name']}: {c['score']} ({c['band']})", h3), t(c["justification"]["summary"])]
+        if c.get("service_depth"):
+            block.append(t(f"Service depth: {c['service_depth']}."))
         lost = [l for l in c["justification"]["losses"] if l["lost"] > 0]
         if lost:
             rows = [[t(x, P("th", fontName=bold)) for x in ("Criterion", "Lost", "Reason", "Calculation, from 0 to 100")]]
@@ -133,11 +145,24 @@ def build_pdf(summary, path):
         out += [t("Parts that are not rigid", h2)] + [Paragraph("• " + escape(b[:1].upper() + b[1:]), small) for b in summary["flexible"]]
     if summary.get("bundles"):
         out += [t("How bundles are counted", h2)] + [Paragraph("• " + escape(b[:1].upper() + b[1:]), small) for b in summary["bundles"]]
+    if summary.get("battery_check"):
+        out += [t("Can the user replace the battery?", h2), t(summary["battery_check"]["label"] + ".")]
+        out += [t(x, small) for x in lines(summary["battery_check"])]
+    if summary.get("feeds"):
+        rows = [[t(h, P("th", fontName=bold)) for h in ("Criterion", "Measures", "Not counted here")]]
+        rows += [[t(f["criterion"]), cell(f["measures"]), cell(f["not_here"])] for f in summary["feeds"]]
+        out += [t("Which measurement feeds which criterion", h2), table(rows, (35, 65, 80))]
     x = summary["sensitivity"]
     if x:
-        out += [t("Sensitivity", h2), t((f"Product score {x['low']} to {x['high']} in {x['cases']} cases. Largest effect: {x['largest']}. "
+        out += [t("Sensitivity", h2), t((f"Product score {x['low']} to {x['high']} in {x['cases']} cases. "
                                          if x["low"] is not None else "") + f"Two components change places in {x['order_changed']} of "
                                         f"{x['cases']} cases. Cases: {x['what'].lower()}.")]
+        if x.get("top"):
+            rows = [[t(h, P("th", fontName=bold)) for h in ("Largest effects", "Product score", "Change")]]
+            out += [Spacer(1, 1.5 * mm), table(rows + [[t(r["label"]), t(r["product"]), t(f"{r['change']:+g}")] for r in x["top"]], (120, 30, 30))]
+    w = winner(other, summary) if other and other.get("basis") == summary["basis"] else None
+    if w:
+        out += [t(f"Compared with {other['input']} (A = {other['input']}, B = this version)", h2), t(winner_text(w))]
     rows = [[t(h, P("th", fontName=bold)) for h in ("Number", "Value", "Basis")]]
     rows += [[t(b["what"]), cell(b["value"]), t(b["basis"])] for b in summary["basis"]]
     out += [t("Where the numbers come from", h2), table(rows, (50, 60, 70)), Spacer(1, 3 * mm)]

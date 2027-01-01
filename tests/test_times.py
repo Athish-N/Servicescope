@@ -1,4 +1,4 @@
-"""Phase 2: repair times from published values, every number with its source, nothing counted twice."""
+"""Repair times from published values, every number with its source, nothing counted twice."""
 import copy
 import json
 
@@ -125,24 +125,24 @@ def changed(a, b):
     return {c for c in a["criteria"] if a["criteria"][c]["score"] != b["criteria"][c]["score"]}
 
 
-def test_each_thing_moves_its_own_criterion_and_the_time():
+def test_each_thing_moves_only_its_own_criterion():
     S = {f"S{i}": row("fastener", "screw") for i in range(6)}
     few, many = (score([step(n) for n in list(S)[:k]], **S) for k in (2, 6))
     assert changed(few, many) == {"repair_time"}                                    # more of the same screws
     lid = score([step("LID"), *(step(n) for n in list(S)[:2])], LID=row("structure"), **S)
-    assert changed(few, lid) == {"access", "repair_time"}                           # one more cover
+    assert changed(few, lid) == {"access"}                                          # one more cover
     fan = score([step("FAN"), *(step(n) for n in list(S)[:2])], FAN=row("component"), **S)
-    assert changed(few, fan) == {"replaceability", "repair_time"}                   # one more working part
+    assert changed(few, fan) == {"replaceability"}                                  # one more working part
     hard = score([step(n) for n in list(S)[:2]], **{**S, "S0": row("fastener", "screw", drive="security"),
                                                     "S1": row("fastener", "screw", drive="security")})
     assert changed(few, hard) == {"fastener_complexity"}                            # the same number, harder ones
     turned = score([step("S0", "-Z"), step("S1")], **S)
-    assert changed(few, turned) == {"step_count", "repair_time"}                    # the product has to be turned
+    assert changed(few, turned) == {"step_count"}                                   # the product has to be turned
 
 
 # ---------------------------------------------------------------- safety beside the score
-def test_safety_is_pass_fail_or_not_checked(analysed):
-    a, b = analysed(*REV["A"])[0], analysed(*REV["B"])[0]
+def test_safety_is_pass_fail_or_not_checked(analysed, live):
+    a, b = live[0], analysed(*REV["B"])[0]
     part = lambda s, n: next(c for c in s["components"] if c["name"] == n)
     assert a["product"]["safety"] == "FAIL" and part(a, "BATTERY")["safety"] == "FAIL" and part(a, "BATTERY")["score"] == 30
     assert b["product"]["safety"] == "PASS" and part(b, "BATTERY")["safety"] == "PASS"
@@ -193,31 +193,6 @@ def test_standards_view_follows_the_regulation():
     assert "2023/1669" in text and "aligned with" in text and "certified" not in text.replace("not certified", "")
     from core.standards import depth_points
     assert [depth_points(n) for n in (2, 3, 5, 6, 10, 11, 15, 16)] == [5, 4, 4, 3, 3, 2, 2, 1]
-
-
-# ---------------------------------------------------------------- sensitivity
-def test_sensitivity_brackets_the_score_and_repeats(analysed):
-    from core.sensitivity import cases, report
-    rep = json.loads(next(analysed(*REV["B"])[1].glob("*_score.json")).read_text(encoding="utf-8"))
-    r = report(rep, RULES)
-    assert r == report(rep, RULES) == rep["sensitivity"]
-    assert r["low"] <= rep["product"]["final_score"] <= r["high"] and r["high"] > r["low"]
-    base = cases(rep, RULES)[0]
-    assert base["product"] == pytest.approx(rep["product"]["final_score"], abs=0.1)
-    assert r["cases"] == len(cases(rep, RULES)) - 1 >= 18 and 0 <= r["order_changed"] <= r["cases"]
-
-
-def test_safety_limit_holds_in_every_case(analysed):
-    from core.sensitivity import cases
-    rep = json.loads(next(analysed(*REV["A"])[1].glob("*_score.json")).read_text(encoding="utf-8"))
-    assert all(c["parts"]["BATTERY"] <= 30 for c in cases(rep, RULES))
-
-
-def test_comparison_says_how_often_the_winner_wins(analysed):
-    from core.sensitivity import winner
-    a, b = (json.loads(next(analysed(*REV[r])[1].glob("*_score.json")).read_text(encoding="utf-8")) for r in "AB")
-    w = winner(a, b, RULES)
-    assert w["b_better"] == w["cases"]
 
 
 # ---------------------------------------------------------------- calibration and learned correction

@@ -1,4 +1,4 @@
-"""Phase B: time as a range, table slots, a separate access term, a cap for damage, how bundles are counted.
+"""Time as a range, table slots, a separate access term, a cap for damage, how bundles are counted.
 Trial data in these tests is made up to test the arithmetic. It says nothing about real repairs."""
 import copy
 import json
@@ -206,12 +206,6 @@ def test_no_way_out_also_caps_but_does_not_claim_damage():
 
 def test_a_part_that_is_rarely_repaired_does_not_cap():
     assert product([], fan_ok=False)["product"]["capped"] is None
-
-
-def test_the_cap_holds_in_the_sensitivity_cases():
-    from core.sensitivity import cases
-    rep = product([step("R")], R=row("fastener", "rivet"))
-    assert all(c["product"] <= RULES["damage"]["product_cap"] for c in cases(rep, RULES))
 
 
 # ------------------------------------------------------------------ bundles

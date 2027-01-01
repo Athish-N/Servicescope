@@ -28,10 +28,11 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from core import cancel, constraints, loader, memory, pipeline, study
-from core.validate import figure_lines
+from core.validate import alike_line, figure_lines
 from core.dashboard import build_dashboard
 from core.design import locked_by_row, repair_rates
 from core.pdf_report import build_pdf
+from core.scoring import limit_for, rated
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT / "runs"
@@ -39,7 +40,7 @@ RUNS.mkdir(exist_ok=True)
 STUDIES = ROOT / "studies"         # frozen predictions and what people measured; never cleaned up
 LEARNED = memory.STORE           # what the user said about earlier parts
 LIMITS = yaml.safe_load(pipeline.LIMITS.read_text(encoding="utf-8"))
-SERVICE, PARTNER, CONSTRAINTS = "service_records.csv", "compare_with.txt", "constraints.yaml"
+SERVICE, PARTNER, CONSTRAINTS, LIMIT = "service_records.csv", "compare_with.txt", "constraints.yaml", "time_limit.txt"
 KEEP_LOADED = 4                 # assemblies kept in memory so the part list can be edited again
 app = Flask(__name__)
 MAX_LIST_MB = 5                 # largest parts list or service file
@@ -165,11 +166,21 @@ def _start(job_id, work, stop=None):
     threading.Thread(target=go, daemon=True).start()
 
 
+def _limit(job_id, rules):
+    """The time limit chosen for this run, or the one in rules.yaml."""
+    f = _folder(job_id) / LIMIT
+    try:
+        return limit_for(rules, f.read_text(encoding="utf-8").strip() if f.is_file() else None)
+    except ValueError:
+        return limit_for(rules)
+
+
 def _score(job_id, fixed=None, stop=None):
     job, folder = JOBS[job_id], _folder(job_id)
 
     def work(progress):
         summary = pipeline.analyse(job["prep"], folder, fixed=fixed, progress=progress,
+                                   time_limit=(folder / LIMIT).read_text(encoding="utf-8").strip() if (folder / LIMIT).is_file() else None,
                                    service_path=folder / SERVICE if (folder / SERVICE).is_file() else None)
         job.update(state="done", pct=100, summary=summary)
     _start(job_id, work, stop)
@@ -276,7 +287,7 @@ def status(job_id):
         saved = _folder(job_id) / "summary.json"
         if not saved.is_file():
             return jsonify(state="error", error="This run was interrupted. Upload the file again.")
-        summary = json.loads(saved.read_text(encoding="utf-8"))
+        summary = rated(json.loads(saved.read_text(encoding="utf-8")))
         return jsonify(state="done", name=summary["input"], summary=summary, editable=False,
                        partner=_partner(job_id))
     shown = {k: v for k, v in job.items() if k not in ("prep", "stop")}
@@ -307,7 +318,7 @@ def parts(job_id):
                  "keep_near": [n for n in re.split(r"\s*;\s*", r.get("keep_near") or "") if n],
                  "assumed": rates[r["instance"]]["level"],
                  "locked": bool(locked_by_row(r["instance"], {**r, "position": ""}, rules))} for r in comps]
-    return jsonify(settings=settings, lines=sorted(lines.values(), key=lambda x: -max(x["size"])), ai_error=prep.ai_error,
+    return jsonify(time_limit=_limit(job_id, rules), settings=settings, lines=sorted(lines.values(), key=lambda x: -max(x["size"])), ai_error=prep.ai_error,
                    fixed=prep.housing, names=sorted(size_of, key=lambda n: -max(size_of[n])))
 
 
@@ -334,6 +345,13 @@ def confirm(job_id):
     problem = pipeline.base_problem(job["prep"], fixed, edits.get(fixed)) if fixed else None
     if problem:
         return jsonify(error=problem + ". Choose another base."), 400
+    rules = yaml.safe_load(pipeline.RULES.read_text(encoding="utf-8"))
+    chosen = data.get("time_limit")
+    if chosen not in (None, ""):
+        try:
+            chosen = limit_for(rules, chosen)["seconds"]
+        except ValueError as e:
+            return jsonify(error=str(e)[0].upper() + str(e)[1:] + "."), 400
     with LOCK:                                         # one job at a time works on the files of a run
         before = job["state"]
         if before == "running" or FIXES.get(job_id, {}).get("state") == "running":
@@ -342,6 +360,10 @@ def confirm(job_id):
         FIXES.pop(job_id, None)
     try:
         _apply(job_id, job, edits, data)
+        if chosen not in (None, ""):
+            (_folder(job_id) / LIMIT).unlink(missing_ok=True)
+            if chosen != limit_for(rules)["seconds"]:
+                (_folder(job_id) / LIMIT).write_text(f"{chosen:g}", encoding="utf-8")
         _score(job_id, fixed)
     except Exception:
         job["state"] = before
@@ -379,7 +401,8 @@ def report(job_id):
     if s.get("status") != "done" or not s.get("confidence"):
         abort(404)
     name = f"{Path(s['input']).stem}_report.pdf"
-    build_pdf(s, saved.with_name(name))
+    other = _partner(job_id)
+    build_pdf(s, saved.with_name(name), _finished(other["id"]) if other else None)
     return send_from_directory(saved.parent, name, as_attachment=True)
 
 
@@ -498,6 +521,9 @@ def cancel_job(job_id):
 def _fix(job_id, folder, s, now, pick=None):
     fixes = folder / "autofix.json"
     common = [folder / s["input"], "--bom", folder / s["files"]["bom"], "--fixed", s["fixed"][0]]
+    limit = s.get("time_limit") or {}
+    if limit:
+        common += ["--time-limit", limit["product_type"] or limit["seconds"]]
     if (folder / SERVICE).is_file():
         common += ["--service", folder / SERVICE]
     rules_of_part = ["--constraints", folder / CONSTRAINTS] if (folder / CONSTRAINTS).is_file() else []
@@ -588,7 +614,10 @@ STATES = [                                             # (result, state, what th
     ("Type of each part", "Checked on geometry", "Compared with the parts lists of four small products, all names hidden. Nobody has labelled the large models yet"),
     ("Removal time", "Implemented", "Sum of published task times and team assumptions. No repair was timed"),
     ("Score and weights", "Implemented", "The weights are the team's choice. No expert has rated a product"),
-    ("Safety PASS or FAIL", "Implemented", "Two rules of the team for lithium batteries. It is no safety certificate"),
+    ("Safety PASS or FAIL", "Implemented", "One rule of the team for lithium batteries that are still connected. It is no safety certificate"),
+    ("Battery replaceable by the user", "Implemented", "Design pre-check after Article 11 of Regulation (EU) 2023/1542, not a compliance test. What the file does not show is unknown"),
+    ("Effect of the assumptions", "Implemented", "Every number changed by 50%, one at a time. Two wrong numbers together are not tried"),
+    ("Names suggested online", "Implemented", "Never run on the real service, so nothing is claimed. A suggestion counts only after a person confirmed it"),
     ("Suggested changes", "Checked on geometry", "Collisions, support, screws, walls and removal are checked again. Nothing was built"),
     ("EU view", "Implemented", "Aligned with one point of Regulation (EU) 2023/1669. It is no certificate"),
 ]
@@ -616,18 +645,30 @@ def _study(sid):
 
 @app.route("/study", methods=["GET", "POST"])
 def studies():
-    """POST freezes the predictions of a result, together with the version it is compared with."""
+    """POST freezes the predictions of one result ("job") or of several products ("jobs"), each with the version it is compared with."""
     if request.method == "POST":
-        job = str((request.get_json(silent=True) or {}).get("job", ""))
-        if not _finished(job):
-            return jsonify(error="There is no score to test"), 404
-        if (JOBS.get(job) or {}).get("state", "done") != "done":
-            return jsonify(error="The part list was changed. Calculate the score first"), 409
-        partner = _partner(job)
-        runs = {"A": _folder(partner["id"]), "B": _folder(job)} if partner else {"A": _folder(job)}
+        sent = request.get_json(silent=True) or {}
+        runs, products, jobs = {}, {}, sent.get("jobs") if isinstance(sent.get("jobs"), list) else [sent.get("job", "")]
+        chosen = [(str(j), _partner(str(j))) for j in jobs]
+        older = {p["id"] for _, p in chosen if p}
+        for job, partner in chosen:
+            if not _finished(job):
+                return jsonify(error="There is no score to test"), 404
+            if (JOBS.get(job) or {}).get("state", "done") != "done":
+                return jsonify(error="The part list was changed. Calculate the score first"), 409
+            if job in older:                            # it comes in with its newer version
+                continue
+            number = max(products.values(), default=0) + 1
+            for j in ([partner["id"]] if partner else []) + [job]:
+                if _folder(j) in runs.values() or len(runs) >= len(study.LABELS):
+                    return jsonify(error="One result was chosen twice, or there are too many"), 400
+                label = study.LABELS[len(runs)]
+                runs[label], products[label] = _folder(j), number
+        if not runs:
+            return jsonify(error="Choose at least one result"), 400
         sid = uuid.uuid4().hex[:10]
         try:
-            study.freeze(runs, STUDIES / sid)
+            study.freeze(runs, STUDIES / sid, products)
         except ValueError as e:
             return jsonify(error=str(e)), 400
         return jsonify(url=f"/study/{sid}")
@@ -639,7 +680,10 @@ def studies():
                           "name": ", ".join(v["step_file"] for v in d["versions"].values())})
         except (ValueError, KeyError):
             continue
-    return render_template("study.html", studies=sorted(found, key=lambda s: s["at"], reverse=True))
+    done = [(d.name, s) for d in _runs() if (s := _finished(d.name))]
+    done = [{"id": i, "name": s["input"], "score": s["product"]["final_score"], "partner": (_partner(i) or {}).get("name"), "at": (RUNS / i / "summary.json").stat().st_mtime}
+            for i, s in done]
+    return render_template("study.html", studies=sorted(found, key=lambda s: s["at"], reverse=True), done=sorted(done, key=lambda r: -r["at"])[:30])
 
 
 @app.get("/study/<sid>")
@@ -649,7 +693,7 @@ def study_page(sid):
         d, rep, claims, notes = study.analyse(folder)
     except ValueError as e:
         return render_template("study.html", problem=str(e))
-    return render_template("study.html", id=sid, d=d, claims=claims, notes=notes, lines=figure_lines(rep.get("figures") or {}), baselines=rep.get("baselines"),
+    return render_template("study.html", id=sid, d=d, claims=claims, notes=notes, lines=[alike_line(rep["alike"]), *figure_lines(rep.get("figures") or {})], baselines=rep.get("baselines"),
                            files=[f for f in study.FILES.values() if (folder / f).is_file()])
 
 

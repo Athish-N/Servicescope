@@ -1,4 +1,4 @@
-"""Phase E: figures of the validation, baselines, separation of fitting and test products, repeatability of the preparation."""
+"""Figures of the validation, baselines, separation of fitting and test products, repeatability of the preparation."""
 import csv
 import json
 import shutil

@@ -8,7 +8,9 @@ add()      checks the rows of a form and appends them to the csv files core/vali
 analyse()  compares both
 
   python -m core.study freeze runs/AB/A runs/AB/B --out studies/first
+  python -m core.study freeze runs/AB/A+runs/AB/B runs/P2 runs/P3 --out studies/three     (+ joins versions of one product)
   python -m core.study report studies/first
+  python -m core.study rehearse runs/AB/A+runs/AB/B runs/P2 runs/P3 --out rehearsal/one    (invented people and numbers)
 """
 import argparse
 import csv
@@ -16,6 +18,7 @@ import hashlib
 import json
 import math
 import pickle
+import random
 import subprocess
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -27,15 +30,17 @@ from core.viewer import blind
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models"
 FITS = ("time_factor.json", "access_term.json", "time_model.pkl")      # learned from trials; they change the times
+LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 NONE = "(none)"                       # the component comes straight out: observed, and nothing was in the way
 FILES = {"ratings": "expert_scores.csv", "trials": "timed_trials.csv", "steps": "steps.csv", "truth": "obstruction_truth.csv",
          "checklist": "checklist.csv"}
 COLUMNS = {"ratings": ["reviewer", "revision", "component", "ease_1_to_10", "safety_concern_y_n", "comment", "date"],
            "trials": ["revision", "component", "trial", "tester", "minutes", "notes", "video_date", "date", "experience", "order", "errors", "damage", "video"],
            "steps": ["revision", "component", "trial", "tester", "step", "start_s", "end_s", "seconds"],
-           "truth": ["observer", "revision", "component", "part", "tag", "date"],
+           "truth": ["observer", "revision", "component", "part", "tag", "date", "outsider"],
            "checklist": ["person", "revision", "component", "screws", "other_parts", "tools", "date"]}
 FORMULA = ("=", "+", "-", "@")
+FAKE = "FAKE"                         # the names in a rehearsal start with this; nowhere else may they
 PERSON = {"ratings": "reviewer", "trials": "tester", "truth": "observer", "checklist": "person"}
 
 
@@ -79,8 +84,9 @@ def _digest(d):
 
 
 # ------------------------------------------------------------------ predictions
-def freeze(runs, out):
-    """runs: {version label: folder of a finished run}. Returns the folder of the study."""
+def freeze(runs, out, products=None, rehearsal=False):
+    """runs: {version label: folder of a finished run}. products: {version label: number}, the same number for versions of one
+    product (default: all are). rehearsal: only invented data may go in. Returns the folder of the study."""
     out = Path(out)
     if (out / "predictions.json").exists():
         raise ValueError("predictions are already frozen here; use a new folder")
@@ -110,7 +116,7 @@ def freeze(runs, out):
         if not found:
             raise ValueError(f"version {label} has no component with a score")
         views[label] = blind((folder / s["files"]["viewer"]).read_text(encoding="utf-8"))
-        versions[label] = {"step_file": s["input"], "step_sha256": rep["meta"]["step_sha256"],
+        versions[label] = {"product_no": (products or {}).get(label, 1), "step_file": s["input"], "step_sha256": rep["meta"]["step_sha256"],
                            "bom_sha256": hashlib.sha256((folder / s["files"]["bom"]).read_bytes()).hexdigest(),
                            "seen_in_fit": next((x for x in (validate.used_for_fitting(rep, m["fitted_on"]) for m in fits.values() if m["fitted_on"]) if x), None),
                            "product": {"score": rep["product"]["final_score"], "safety": rep["product"].get("safety")},
@@ -121,6 +127,8 @@ def freeze(runs, out):
     d = {"format": 1, "frozen_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "code_sha256": metas[0]["code_sha256"],
          "git_commit": _commit(), "rules_sha256": metas[0]["rules_sha256"], "rule_version": metas[0].get("rule_version"),
          "models": {**fits, **{n: {"sha256": h} for n, h in model_hashes(("learned_parts.json",)).items()}}, "versions": versions}
+    if rehearsal:
+        d["rehearsal"] = True
     d["digest"] = _digest(d)
     out.mkdir(parents=True, exist_ok=True)
     for label, page in views.items():                  # the forms still work when the run is deleted
@@ -146,7 +154,7 @@ def items(d):
     for label, v in d["versions"].items():
         for name, c in v["components"].items():
             out[validate._k(label, name)] = {
-                "tool_score": c["score"], "n_steps": c["n_steps"], "n_fasteners": c["n_fasteners"], "gate": c["gate"],
+                "product": v.get("product_no", 1), "tool_score": c["score"], "n_steps": c["n_steps"], "n_fasteners": c["n_fasteners"], "gate": c["gate"],
                 "est_min": c["seconds"] / 60 if c["seconds"] else None, "required_parts": set(c["required_parts"]),
                 "edim_min": c["edim_s"] / 60 if c.get("edim_s") else None, "second_name": c.get("second_name"),
                 "second_min": c["second_s"] / 60 if c.get("second_s") else None,
@@ -191,6 +199,8 @@ def add(folder, kind, new):
         v = d["versions"].get(r["revision"])
         if not r[who]:
             raise ValueError("enter a name first")
+        if r[who].upper().startswith(FAKE) != bool(d.get("rehearsal")):
+            raise ValueError(f"this is a rehearsal: names must start with {FAKE}" if d.get("rehearsal") else "fake data does not belong in a real test")
         if not v or r["component"] not in v["components"]:
             raise ValueError(f"version {r['revision']} has no component {r['component']}")
         where = f"{r['revision']}, {r['component']}"
@@ -207,6 +217,8 @@ def add(folder, kind, new):
                 raise ValueError(f"version {r['revision']} has no other part {r['part']}")
             if r["tag"] not in ("", "blind_fastener", "tight_gap"):
                 raise ValueError(f"{where}: unknown tag")
+            if r["outsider"] not in ("Y", "N", ""):
+                raise ValueError(f"{where}: outsider must be Y or N")
         elif kind == "checklist":
             for k in ("screws", "other_parts", "tools"):
                 n = _number(r[k])
@@ -294,7 +306,31 @@ def analyse(folder):
         notes.append(f"{t['first_attempts']} first attempts are kept but not compared: the estimate is for someone who knows the product")
     if t.get("damaged"):
         notes.append(f"in {t['damaged']} trials something was damaged")
+    if d.get("rehearsal"):
+        notes.insert(0, "this is a rehearsal. Every person and every number is invented, so it proves nothing about the tool")
+        for c in found:
+            c["verdict"] = f"FAKE DATA: {c['verdict']}"
     return d, rep, found, notes
+
+
+def rehearse(folder, seed=1):
+    """Fills every form of a rehearsal with invented people and numbers, the same way the web page does."""
+    d, rnd = load(folder), random.Random(seed)
+    if not d.get("rehearsal"):
+        raise ValueError("only a test frozen as a rehearsal may be filled with fake data")
+    every = [(v, c, p) for v, x in d["versions"].items() for c, p in x["components"].items()]
+    for n in range(1, 4):
+        add(folder, "ratings", [dict(reviewer=f"{FAKE} expert {n}", revision=v, component=c, ease_1_to_10=rnd.randint(1, 10),
+                                     safety_concern_y_n=rnd.choice("YN"), comment="invented") for v, c, _ in every])
+    add(folder, "checklist", [dict(person=f"{FAKE} helper", revision=v, component=c, screws=rnd.randint(0, 12), other_parts=rnd.randint(0, 5),
+                                   tools=rnd.randint(1, 3)) for v, c, _ in every])
+    for n in range(3):
+        add(folder, "trials", [dict(tester=f"{FAKE} tester", revision=v, component=c, minutes=rnd.uniform(0.3, 3), experience="practised", errors=rnd.randint(0, 2),
+                                    notes="invented") for v, c, _ in every])
+    for v, c, _ in every:
+        others = [p for p in d["versions"][v]["parts"] if p != c]
+        add(folder, "truth", [dict(observer=f"{FAKE} outsider", outsider="Y", revision=v, component=c, part=p, tag="")
+                              for p in rnd.sample(others, min(len(others), rnd.randint(1, 6)))])
 
 
 def _time(text):
@@ -308,23 +344,29 @@ def _time(text):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Freeze predictions and compare them with people")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("freeze")
-    p.add_argument("runs", nargs="+", help="folders of finished runs, version A first")
-    p.add_argument("--out", required=True)
+    for name in ("freeze", "rehearse"):
+        p = sub.add_parser(name)
+        p.add_argument("runs", nargs="+", help="folders of finished runs, one per product; + joins versions of one product, older one first")
+        p.add_argument("--out", required=True)
     p = sub.add_parser("report")
     p.add_argument("folder")
     args = ap.parse_args()
     try:
-        if args.cmd == "freeze":
-            print("Frozen:", freeze(dict(zip("ABCDEFGH", args.runs)), args.out) / "predictions.json")
-        else:
+        if args.cmd != "report":
+            runs = dict(zip(LABELS, ((f, n) for n, r in enumerate(args.runs, 1) for f in r.split("+"))))
+            out = freeze({k: f for k, (f, _) in runs.items()}, args.out, {k: n for k, (_, n) in runs.items()}, args.cmd == "rehearse")
+            print("Frozen:", out / "predictions.json")
+            if args.cmd == "rehearse":
+                rehearse(out)
+                args.folder = args.out
+        if args.cmd != "freeze":
             d, rep, found, notes = analyse(args.folder)
             print(f"Predictions frozen at {d['frozen_at']}, program {d['code_sha256'][:12]}, rules {d['rules_sha256'][:12]}")
             for c in found:
                 print(f"\n{c['claim']}\n  target {c['target']}, result {c['result']}, 95% interval {c['interval']}, data: {c['data']}\n"
                       f"  {c['verdict']}{'. ' + c['note'] if c['note'] else ''}")
             print()
-            for line in validate.figure_lines(rep.get("figures") or {}):
+            for line in [validate.alike_line(rep["alike"]), *validate.figure_lines(rep.get("figures") or {})]:
                 print(line)
             for b in rep.get("baselines") or []:
                 print(f"{b['label']:<40} rank correlation {'-' if b['rho'] is None else b['rho']}, time error "

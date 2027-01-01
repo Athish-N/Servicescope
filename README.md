@@ -12,14 +12,15 @@ Built for **L&T TECHgium**: serviceability evaluation from design data.
 
 - **Removal order:** which parts must come off first, and in which direction
 - **Explained score:** eight weighted criteria, each with its reason and calculation
-- **Safety PASS or FAIL:** limits the score when a lithium battery is hard to reach
+- **Safety PASS or FAIL:** a rule for lithium batteries, see [Safety rules](#safety-rules)
 - **Tool and hand room:** checks whether a screwdriver and a hand fit at each screw
+- **Battery check:** can the user replace the battery? Yes, no or unknown, following EU 2023/1542, Article 11. A design pre-check, not a compliance test
 - **Design comparison:** shows what improved between two versions
 - **Repair frequency:** parts that are repaired often, such as the battery, count more in the product score
 - **Auto-fix:** suggests design changes that make repairs quicker, gives each a verdict, follows your constraints, and saves the changed design as a new STEP file with a change list
 - **Part identification:** uses your parts list, part names and shapes. Unclear parts are shown to you, not guessed
 - **Remembers corrections:** a part you have identified once is recognised by its shape in later files. This list stays on your computer
-- **Validation test:** freezes the predictions with file fingerprints, then compares them with blind ratings, observed blocking parts and video timings. With too little data it makes no claim
+- **Validation test:** freezes the predictions with file fingerprints, then compares them with blind ratings, observed blocking parts and video timings. With too little data it makes no claim. Several products can be tested together
 - **Honest about the file:** names empty screw holes, housings drawn as one closed solid, and parts that bend, spring or are glued
 - **PDF report:** scores, reasons and removal order, ready to print
 - **Real repair times:** shows your service records beside the estimate when a part has at least three
@@ -41,7 +42,7 @@ Built for **L&T TECHgium**: serviceability evaluation from design data.
 
 **Comparing two versions**
 
-![Version A scores 68.0 and version B scores 82.5](docs/images/compare.png)
+![Version A scores 82.5 and version B scores 84.4](docs/images/compare.png)
 
 **Auto-fix**
 
@@ -92,7 +93,7 @@ On a result page, choose **Start validation test**. The predictions are frozen t
 | Checklist by hand | The simple method the tool has to beat |
 | Time a video | Time error, and predicted against measured saving between two versions. Keeps person, experience, order, steps, errors and damage; first attempts are not compared. The video stays in your browser and is never uploaded |
 
-A claim needs at least 10 components rated by 3 people, 6 components timed 3 times, or 10 blocking parts. These minimums are the team's own choice. Below them the page says TOO LITTLE DATA. The page also shows MAPE, bias, Bland-Altman limits, R2, ICC and how well simpler methods do: step count, checklist by hand and plain eDiM times. A product that was used to fit the times is marked NOT A TEST. The method is described in [validation/README.txt](validation/README.txt).
+A claim needs at least 10 different components rated by 3 people, 6 different components timed 3 times, or 10 blocking parts. Two versions of one product count once, so use three products: tick them on the **Validation tests** page and freeze them together. These minimums are the team's own choice. Below them the page says TOO LITTLE DATA. The page also shows MAPE, bias, Bland-Altman limits, R2, ICC and how well simpler methods do: step count, checklist by hand and plain eDiM times. A product that was used to fit the times is marked NOT A TEST. The method is described in [validation/README.txt](validation/README.txt).
 
 **Two more checks from the command line**
 
@@ -128,14 +129,32 @@ The score comes from fixed rules in [rules/rules.yaml](rules/rules.yaml), so the
 |---|---|---|---|---|
 | Access | 15% | | Fastener complexity | 10% |
 | Handling | 15% | | Replaceability | 10% |
-| Removal time | 15% | | Ergonomics | 10% |
+| Fastener time | 15% | | Ergonomics | 10% |
 | Safety | 15% | | Modularity | 10% |
 
-Each criterion measures something different: the number of screws and parts counts once, in the removal time. Handling means turning, unplugging, unclipping and tilting.
+Each criterion measures something different: the number of screws counts once, in the fastener time. Every result lists which measurement feeds which criterion. Handling means turning, unplugging, unclipping and tilting. Ergonomics is the room for a hand around the part and for tool and hand at each screw.
 
-**Removal time** adds up small standard tasks in seconds, following the eDiM method, with values as printed in [this open article](https://doi.org/10.1007/s13243-023-00124-1). Rivets, nuts, glue and tilting have no published value here and are marked as team assumptions. It is shown as a range, because the real error is not known until people have timed it. Reassembly is shown separately and never scored.
+**Removal time** adds up small standard tasks in seconds, following the eDiM method, with values as printed in [this open article](https://doi.org/10.1007/s13243-023-00124-1). Rivets, nuts, glue and tilting have no published value here and are marked as team assumptions. Only the work on fasteners is scored, against a limit you can set (180 seconds for small appliances, a team assumption). The time is shown as a range, because the real error is not known until people have timed it. Reassembly is shown separately and never scored.
 
-**Every result also shows** safety PASS or FAIL, how much the score changes when weights and times change by 50%, the source of every number, and a view aligned with Regulation (EU) 2023/1669 (not a certification; that regulation covers smartphones and tablets only).
+**Every result also shows** safety PASS or FAIL, how much the score changes when any of its numbers changes by 50% or a rule is switched off, the source of every number, and a view aligned with Regulation (EU) 2023/1669 (not a certification; that regulation covers smartphones and tablets only).
+
+### Safety rules
+
+A lithium battery fails when another component has to come off, or comes out in one piece with it, while the battery is still connected.
+
+Many steps are not a hazard: more than 14 give a service-depth warning and cost no points.
+
+It counts as connected until every plug of it in the CAD file is pulled, and until the end when no plug is drawn. A battery whose material is missing or unknown counts as lithium.
+
+A battery that fails gets 0 points for safety and at most 30 in total. The battery and the product are then rated **FAIL (safety)**, whatever the product score is.
+
+The rule is a team assumption, not taken from a standard.
+
+### Not reliable
+
+The rating is **Not reliable** when screws are probably missing in the file or the product is outside the range of the published times. The score is then only for orientation.
+
+### Product score
 
 The product score is limited to 49 ("Poor") when a part that is repaired often has no way out, or only by breaking a rivet or a glued joint. The result says which part.
 
@@ -178,10 +197,13 @@ The test appliance has 41 parts. In version A the battery sits under the circuit
 
 | | Version A | Version B |
 |---|---|---|
-| Product score | 68.0 | **82.5** |
-| Battery score | 30 (safety FAIL) | **78.3** (safety PASS) |
+| Product score | 82.5 | **84.4** |
+| Rating | Good | **Good** |
+| Battery score | 76.8 | **82.9** |
 | Time to take the battery out | 103 s | **76 s** |
-| Steps to reach the battery | 16 | **11** |
+| Steps to take the battery out | 17 (service-depth warning) | **12** |
+
+The scores are close. The gain is in the time and the steps for the battery.
 
 ## What each file does
 
@@ -201,7 +223,7 @@ The test appliance has 41 parts. In version A the battery sits under the circuit
 | `memory.py` | Remembers your corrections |
 | `soft.py` | Finds cables, snap fits, glue, solder, springs and rubber, and says how each is treated |
 | `unfamiliar.py` | Finds empty screw holes and housings drawn as one closed solid, and explains a missing score |
-| `ai_classify.py` | Groups identical parts and writes the parts list. Can also ask an online service about unclear parts, only if you choose it |
+| `ai_classify.py` | Groups identical parts and writes the parts list. Can also ask an online service about unclear parts, only if you choose it. Never tested on the real service, so nothing is claimed for it |
 | `preflight.py` | Accepts, warns about or rejects a file |
 | **`core/`: analysis** | |
 | `pipeline.py` | Runs all steps in order; also the command line |
@@ -213,7 +235,8 @@ The test appliance has 41 parts. In version A the battery sits under the circuit
 | `access.py` | Measures how hard the fasteners are to reach. Adds no seconds until real timings prove that it helps |
 | `standards.py` | The view aligned with Regulation (EU) 2023/1669 |
 | `cancel.py` | Lets the web page stop a long analysis |
-| `sensitivity.py` | How much the result depends on weights and times |
+| `battery.py` | Can the user replace the battery? |
+| `sensitivity.py` | How much the result depends on each number, and which one matters most |
 | `timemodel.py` | Calibrates or corrects the times once enough real timings exist |
 | **`core/`: better designs** | |
 | `design.py` | How often parts are repaired, which parts are locked, what must stay together |
@@ -244,14 +267,14 @@ The test appliance has 41 parts. In version A the battery sits under the circuit
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-There are 333 tests. Twelve of them need downloaded sample models that are not included here, so they are skipped.
+There are 403 tests. Eighteen of them need downloaded sample models or guides that are not included here, so they are skipped.
 
 ## Current limits
 
 The page **Limits** in the program says for every result whether it is only implemented, checked on geometry, or validated by trial. Nothing is validated by trial yet.
 
 - **Not validated yet.** The tools for a validation test are ready, but no expert, stopwatch or real repair has been used so far. This is a working prototype. Weights, repair frequency and safety limits are team assumptions. The task times are published for small products up to 4 kg and screws up to M6, but have not been checked on these products, and the range around a time is an assumption too; outside that range the result shows a warning.
-- **CAD files without screws score too high.** The tool names empty screw holes and parts that nothing holds, and lowers the confidence.
+- **CAD files without screws score too high.** The tool names empty screw holes and parts that nothing holds, and rates the result Not reliable.
 - **Finger room is a hint only.** Its sizes are assumptions, so it costs no points. Cables in the way of a tool are reported, not scored.
 - **Auto-fix checks geometry only.** It does not know temperature, strength, cost or the reason behind a design. An engineer has to approve every change. Hatches and snap fits are drawn as simple placeholders that have to be designed properly.
 - **Part identification can be wrong,** especially without a parts list. Check the battery and the main components.

@@ -66,7 +66,7 @@ def test_battery_typo_does_not_raise_the_score(tmp_path):
     bom = tmp_path / "b.csv"
     bom.write_text(BOM.read_text(encoding="utf-8").replace("Li-ion", "Lithum"), encoding="utf-8")
     s = run_pipeline(STEP, tmp_path / "r", bom)
-    assert s["product"]["final_score"] == pytest.approx(68.0) and part(s, "BATTERY")["gate"]
+    assert s["product"]["final_score"] == pytest.approx(82.5) and part(s, "BATTERY")["safety"] == "PASS"
     assert "Lithum" in reasons(s) and s["confidence"]["level"] != "High"
 
 
@@ -312,8 +312,8 @@ def test_bad_values_in_the_rules_are_refused(path, value):
 
 def test_missing_rule_is_named():
     r = copy.deepcopy(RULES)
-    del r["ergonomics"]["penalty_per_mm_depth"]
-    with pytest.raises(ValueError, match="penalty_per_mm_depth"):
+    del r["ergonomics"]["arm_opening_mm"]
+    with pytest.raises(ValueError, match="arm_opening_mm"):
         check_rules(r)
 
 

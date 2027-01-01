@@ -8,7 +8,11 @@ THE EASY WAY: the web page
    3. Let people use the four forms: rate, blocking parts, checklist by hand, time a video. None of them shows a prediction.
    4. The page of the test shows what may be claimed. With too little data it makes no claim.
    Everything is kept in the folder "studies". One person needs one name and answers once per component.
-   Two versions of the appliance have 12 components together. That is enough for the smallest amounts below.
+   Two versions of one product count as one product: the appliance has 6 different components, which is NOT enough for the
+   ranking. Use 3 different products with at least 10 different components together: analyse each, open "Validation tests",
+   tick one result per product and freeze them together. A changed copy of the appliance is not a different product.
+   Needed people: 3 experts who rate, and one person outside the team who ticks the blocking parts. As soon as an outsider's
+   list exists, only outsiders' lists count.
 
 THE SAME WITH FILES
 
@@ -43,9 +47,9 @@ You need three things. Fill them in and run the analysis (command at the bottom)
      that must be taken off before a component can be removed. One row per part.
    - Fill 'tag' with blind_fastener (a screw hidden under another part) or
      tight_gap (a part that only just blocks, a few mm) for the hard cases; else leave it empty.
-   - Do this BEFORE you look at the tool's sequence, so the check is fair.
+   - Do this BEFORE you look at the tool's sequence, so the check is fair. Column 'outsider': Y if this person is not in the team.
 
-A verdict needs at least 10 components rated by 3 reviewers, 6 components timed 3 times each and 10 listed
+A verdict needs at least 10 different components rated by 3 reviewers, 6 different components timed 3 times each and 10 listed
 parts. These minimums are the team's own choice. With less the report says TOO LITTLE DATA.
 Rows whose revision is EXAMPLE are ignored.
 Do not fit the times (core.timemodel, core.access) on the product that proves the accuracy. The fit writes down which files it
@@ -56,6 +60,11 @@ has seen, and a test on the same product is then shown as NOT A TEST.
    - The second person uses another computer, or an own parts list with:
        python -m core.pipeline analyze FILE.step --bom SECOND.csv --no-memory --out runs/SECOND
    - Compare: python -m core.repro runs/FIRST runs/SECOND
+
+REHEARSAL
+   python -m core.study rehearse runs/AB/A+runs/AB/B runs/P2 runs/P3 --out rehearsal/one
+   fills every form with invented people and numbers, to see that everything works. Every verdict says FAKE DATA. A real test
+   refuses fake names and a rehearsal refuses real ones. Never quote a figure from it.
 
 First analyse both versions with the current program, so that no old results are used:
   python -m core.pipeline compare assemblies/output/appliance_revA.step assemblies/output/appliance_revB.step --bom-a assemblies/output/bom_revA.csv --bom-b assemblies/output/bom_revB.csv --out runs/AB

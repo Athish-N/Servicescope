@@ -26,7 +26,7 @@ from core.contacts import build_contact_graph, graph_to_dict
 from core.units import load_for_bom
 from core.removal import build_blocking_matrix, connected, declare_plugs, find_attached, find_locking, find_plugged, is_wire, plan_all, plugged_wires, soldered_to, stays_with
 from core.edim import part_info, weight_range
-from core.scoring import _read_service, score_assembly
+from core.scoring import _read_service, limit_for, score_assembly
 
 MAX_TRIES = 60     # full re-analyses; what blocks the most urgent components is tried first
 MAX_MOVES = 3      # moves made one after the other
@@ -373,10 +373,13 @@ if __name__ == "__main__":
     ap.add_argument("--fixed", default=None, help="part that stays in place (default: the largest)")
     ap.add_argument("--service", default=None, help="service records, as used for the original score")
     ap.add_argument("--constraints", default=None, help="constraints.yaml, see core/constraints.py")
+    ap.add_argument("--time-limit", default=None, help="as used for the original score")
     ap.add_argument("--out", default="runs/autofix.json")
     args = ap.parse_args()
 
     rules = yaml.safe_load(Path("rules/rules.yaml").read_text(encoding="utf-8"))
+    R = rules["repair_time"]
+    R["limits_s"] = {R["product_type"]: limit_for(rules, args.time_limit)["seconds"]}        # the limit of the original score
     parts = load_for_bom(args.step, args.bom, shapes=True)
     cons = constraints.load(args.constraints, parts) if args.constraints else None
     infos = [{"name": p.name, "verts": p.mesh.vertices, "volume": p.volume,

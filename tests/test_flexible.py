@@ -1,4 +1,4 @@
-"""Phase C: parts that are not ordinary rigid parts, cable routes, and the geometric checks behind a verdict."""
+"""Parts that are not ordinary rigid parts, cable routes, and the geometric checks behind a verdict."""
 import cadquery as cq
 import numpy as np
 import pytest

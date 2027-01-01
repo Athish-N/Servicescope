@@ -1,4 +1,4 @@
-"""Phase D: files the tool has not seen before: missing screws, housings drawn as one solid, hidden names."""
+"""Files the tool has not seen before: missing screws, housings drawn as one solid, hidden names."""
 import csv
 
 import cadquery as cq

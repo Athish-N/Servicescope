@@ -6,8 +6,8 @@
 const ID = {{ job_id|tojson }}, TYPES = {{ types|tojson }};
 const view = document.getElementById('view');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const tone = s => s >= 75 ? 'good' : s >= 50 ? 'fair' : 'bad';
-const LABEL = {step_count: 'handling', repair_time: 'removal time'};
+const tone = (s, safe) => safe === 'FAIL' ? 'bad' : s >= 75 ? 'good' : s >= 50 ? 'fair' : 'bad';
+const LABEL = {step_count: 'handling', repair_time: 'fastener time'};
 const label = c => { const t = LABEL[c] || c.replaceAll('_', ' '); return t[0].toUpperCase() + t.slice(1); };
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
@@ -57,6 +57,8 @@ async function showParts() {
           <td>${pick(i, 'keep_near', c.keep_near[0] || '', Object.fromEntries([['', 'Automatic'], ...d.settings.filter(o => o !== c).map(o => [o.name, o.name])]), c.name + ' stays next to')}</td></tr>`).join('')}</table></div></details>` : ''}
       <label for="fixed">Base that stays in place</label>
       <select id="fixed">${d.names.map(n => `<option${n === d.fixed ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <label for="limit">Fastener time at which a part gets 0 points, in seconds (${esc(d.time_limit.product_type || 'entered')})</label>
+      <input id="limit" type="number" min="1" step="any" value="${d.time_limit.seconds}">
       <div class="actions"><button id="go">Calculate score</button></div>
       <p class="bad" id="err" role="alert"></p></div>`;
   document.getElementById('go').onclick = async () => {
@@ -72,7 +74,7 @@ async function showParts() {
       (settings[c.name] ??= {...c})[key] = key !== 'keep_near' ? s.value : s.value === (c.keep_near[0] || '') ? c.keep_near : [s.value];
     });
     const r = await fetch('/confirm/' + ID, {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({types, settings, fixed: document.getElementById('fixed').value})});
+      body: JSON.stringify({types, settings, fixed: document.getElementById('fixed').value, time_limit: document.getElementById('limit').value})});
     if (r.ok) { view.innerHTML = ''; poll(); }
     else document.getElementById('err').textContent = (await r.json()).error;
   };
@@ -103,12 +105,23 @@ function standards(x) {
       <p class="mute">${esc(x.note)}</p></details>`;
 }
 
+function batteries(x) {
+  return !x ? '' : `<div class="card"><h2>Can the user replace the battery?</h2><p class="mute">${esc(x.label)}. It does not change the score.</p>
+    ${x.batteries.map(b => `<details${x.batteries.length === 1 ? ' open' : ''}><summary><b>${esc(b.battery)}</b><span class="${b.answer === 'yes' ? 'good' : b.answer === 'no' ? 'bad' : 'fair'}">${esc(b.answer[0].toUpperCase() + b.answer.slice(1))}</span></summary>
+      ${b.questions.length ? `<div class="scroll"><table><tr><th>Question</th><th>Answer</th><th>Why</th></tr>${b.questions.map(q => `<tr><td>${esc(q.question)}</td><td>${esc(q.answer)}</td><td>${esc(q.why)}</td></tr>`).join('')}</table></div>` : `<p>${esc(b.why)}.</p>`}</details>`).join('')}
+    <details><summary>Not checked, exemptions and source</summary><p class="mute">Not checked: ${x.not_checked.map(esc).join('; ')}.</p>
+      <p class="mute">Exempt, a professional may do it instead: ${x.exemptions.map(esc).join('; ')}.</p><p class="mute">${esc(x.source)}.</p></details></div>`;
+}
+
 function sources(s) {
   const x = s.sensitivity;
-  return `${x ? `<div class="card"><h2>Sensitivity</h2><p>${x.low === null ? '' : `Product score ${x.low} to ${x.high}. Largest effect: ${esc(x.largest)}. `}Two components change places in ${x.order_changed} of ${x.cases} cases.</p>
+  return `${x ? `<div class="card"><h2>Sensitivity</h2><p>${x.low === null ? '' : `Product score ${x.low} to ${x.high}. `}Two components change places in ${x.order_changed} of ${x.cases} cases.</p>
+      ${(x.top || []).length ? `<div class="scroll"><table><tr><th>Largest effects</th><th class="n">Product score</th><th class="n">Change</th></tr>${x.top.map(t => `<tr><td>${esc(t.label)}</td><td class="n">${t.product}</td><td class="n">${t.change > 0 ? '+' : ''}${t.change}</td></tr>`).join('')}</table></div>` : ''}
       <p class="mute">${esc(x.what)}.</p></div>` : ''}
     ${(s.flexible || []).length ? `<div class="card"><h2>Parts that are not rigid</h2><ul>${s.flexible.map(b => `<li>${esc(b[0].toUpperCase() + b.slice(1))}.</li>`).join('')}</ul></div>` : ''}
     ${(s.bundles || []).length ? `<div class="card"><h2>How bundles are counted</h2><ul>${s.bundles.map(b => `<li>${esc(b[0].toUpperCase() + b.slice(1))}.</li>`).join('')}</ul></div>` : ''}
+    ${s.feeds ? `<div class="card"><details><summary><b>Which measurement feeds which criterion</b></summary><div class="scroll"><table><tr><th>Criterion</th><th>Measures</th><th>Not counted here</th></tr>
+      ${s.feeds.map(f => `<tr><td>${esc(f.criterion[0].toUpperCase() + f.criterion.slice(1))}</td><td>${esc(f.measures)}</td><td class="mute">${esc(f.not_here)}</td></tr>`).join('')}</table></div></details></div>` : ''}
     ${s.basis ? `<div class="card"><details><summary><b>Where the numbers come from</b></summary><div class="scroll"><table><tr><th>Number</th><th>Value</th><th>Basis</th></tr>
       ${s.basis.map(b => `<tr><td>${esc(b.what)}</td><td>${esc(b.value)}</td><td>${esc(b.basis)}</td></tr>`).join('')}</table></div></details></div>` : ''}`;
 }
@@ -121,8 +134,8 @@ function component(c) {
   return `<details><summary><b>${esc(c.name)}</b>
       ${safety(c.safety)}
       <span class="mute">${c.repair ? `repaired ${esc(c.repair.level)}, ` : ''}${plural(c.steps, 'step')}, ${c.range_s ? span(c.range_s) + ' to remove' : c.seconds == null ? c.minutes + ' min' : 'about ' + Math.round(c.seconds) + ' s to remove'}</span>
-      <span class="${tone(c.score)}"><strong>${c.score}</strong> ${esc(c.band)}</span></summary>
-    <div class="inner"><p>${esc(c.justification.summary)}</p>
+      <span class="${tone(c.score, c.safety)}"><strong>${c.score}</strong> ${esc(c.band)}</span></summary>
+    <div class="inner"><p>${esc(c.justification.summary)}</p>${c.service_depth ? `<p class="fair">Service depth: ${esc(c.service_depth)}.</p>` : ''}
       ${lost.length ? `<div class="scroll"><table><tr><th>Criterion</th><th class="n">Points lost</th><th>Reason</th><th style="min-width:170px">Calculation, from 0 to 100</th></tr>
         ${lost.map(l => `<tr><td style="white-space:nowrap">${esc(label(l.criterion))}</td><td class="n">${l.lost}</td><td>${esc(l.why)}</td><td><code>${esc(l.formula)}</code></td></tr>`).join('')}</table></div>` : ''}
       ${c.recommendations.length ? `<h2 style="margin-top:14px">Improvements</h2><ul>${c.recommendations.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
@@ -145,7 +158,8 @@ function showResult(j) {
     view.innerHTML = `<div class="card">
         <div class="mute">Serviceability</div>
         ${p.final_score === null ? `<div class="big">No score</div><div>${p.withheld ? esc(p.withheld) : `Only ${p.scored} of ${plural(p.components, 'component')} could be analysed. An average of so few would mislead.`}${p.why ? ` ${esc(p.why)}.` : ''}</div>`
-          : `<div class="big ${tone(p.final_score)}">${p.final_score}</div><div>${esc(p.band)}. Average of ${p.scored} of ${plural(p.components, 'component')}. Parts repaired often count more.</div>${p.damage_unknown ? `<div class="mute">Not known: ${esc(p.damage_unknown)}.</div>` : ''}${p.capped ? `<div class="bad">Product score ${esc(p.capped.why)}</div>` : ''}${p.calculation ? `<div class="mute">${esc(p.calculation)}</div>` : ''}`}
+          : `${(p.unreliable || []).length ? `<div class="big bad">${esc(p.band)}</div><ul>${p.unreliable.map(x => `<li>${esc(x[0].toUpperCase() + x.slice(1))}.</li>`).join('')}</ul><div>Score ${p.final_score}, for orientation only. Average`
+            : `<div class="big ${tone(p.final_score, p.safety)}">${p.final_score}</div><div>${esc(p.band)}. Average`} of ${p.scored} of ${plural(p.components, 'component')}. Parts repaired often count more.</div>${p.damage_unknown ? `<div class="mute">Not known: ${esc(p.damage_unknown)}.</div>` : ''}${p.capped ? `<div class="bad">Product score ${esc(p.capped.why)}</div>` : ''}${p.calculation ? `<div class="mute">${esc(p.calculation)}</div>` : ''}${s.time_limit ? `<div class="mute">Time limit ${s.time_limit.seconds} s${s.time_limit.product_type ? ' for a ' + esc(s.time_limit.product_type) : ''}, ${esc(s.time_limit.basis)}.</div>` : ''}`}
         ${p.safety ? `<p>${safety(p.safety + (p.gate_triggered_on.length ? ': ' + p.gate_triggered_on.join(', ') : ''))}</p>` : ''}
         <div class="actions"><a class="btn" target="_blank" href="${base + encodeURIComponent(f.viewer)}">Open 3D view</a>
           ${edit}${s.fixed && s.parts <= 150 && p.final_score !== null ? `<span id="fixbox"></span><a class="btn plain" href="/constraints/${ID}">Constraints</a>` : ''}<a class="btn plain" href="/report/${ID}">PDF report</a><a class="btn plain" href="${base + encodeURIComponent(f.report)}">Text report</a>
@@ -156,7 +170,7 @@ function showResult(j) {
       <div class="card"><h2>Analysis confidence: ${esc(c.level)}</h2>
         ${c.reasons.length ? `<ul>${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
         <p class="mute" style="margin-top:8px">Weights are team assumptions and times are for removal only. Neither has been checked against real repairs.</p></div>
-      <div class="card"><h2>Components</h2>${s.components.map(component).join('')}</div>${sources(s)}`;
+      <div class="card"><h2>Components</h2>${s.components.map(component).join('')}</div>${batteries(s.battery_check)}${sources(s)}`;
   }
   const e = document.getElementById('edit');
   if (e) e.onclick = showParts;

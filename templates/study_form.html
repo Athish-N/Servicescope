@@ -40,13 +40,15 @@ const draw = {
     };
   },
   observe() {
-    $('body').innerHTML = pick() + `<label>Parts that must come off before it</label><div class="scroll" style="max-height:420px"><table id="list"></table></div>
+    $('body').innerHTML = pick() + `<label for="out">Do you work on this project?</label><select id="out"><option></option><option value="N">Yes</option><option value="Y">No, I am an outsider</option></select>
+      <label>Parts that must come off before it</label><div class="scroll" style="max-height:420px"><table id="list"></table></div>
       <div class="actions"><button id="save">Save</button></div>`;
     const list = () => $('list').innerHTML = V[$('rev').value].parts.filter(p => p !== $('comp').value).map(p => `<tr><td><label class="check" style="margin:0"><input type="checkbox" value="${esc(p)}"><span>${esc(p)}</span></label></td>
       <td><select aria-label="Kind of ${esc(p)}"><option value="">Normal</option><option value="blind_fastener">Screw hidden under a part</option><option value="tight_gap">Only just in the way</option></select></td></tr>`).join('');
     $('comp').onchange = list; list();
     $('save').onclick = () => {
-      const row = {...base(), observer: $('who').value, component: $('comp').value};
+      if (!$('out').value) { $('err').textContent = 'Say whether you work on this project.'; return; }
+      const row = {...base(), observer: $('who').value, outsider: $('out').value, component: $('comp').value};
       const on = [...document.querySelectorAll('#list tr')].filter(t => t.querySelector('input').checked).map(t => ({...row, part: t.querySelector('input').value, tag: t.querySelector('select').value}));
       if (!on.length && !confirm('No part ticked: does the component come straight out?')) return;
       save('truth', on.length ? on : [{...row, part: '(none)', tag: ''}], list);

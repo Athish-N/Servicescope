@@ -12,7 +12,7 @@
   <label for="service">Service records, optional (.csv with columns part, minutes)</label>
   <input id="service" type="file" name="service" accept=".csv">
   <label class="check"><input type="checkbox" name="ai" value="1">
-    <span>Use AI to identify unclear parts <span class="mute">(sends part names and sizes to Claude, not the model)</span></span></label>
+    <span>Ask Claude about unclear parts <span class="mute">(never tested on the real service; sends part names and sizes, not the model; you confirm each answer)</span></span></label>
   <div class="actions"><button type="submit">Analyse</button></div>
 </form>
 <p class="mute">Needs {{ limits.min_parts }} to {{ limits.max_parts }} separate rigid parts, in millimetres, and at most {{ max_mb }} MB.</p>
